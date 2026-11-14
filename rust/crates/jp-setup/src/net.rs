@@ -36,8 +36,34 @@ pub fn download_resumable(
     expected_total: u64,
     on_progress: OnProgress<'_>,
 ) -> Result<()> {
+    download_inner(&[url.to_string()], part, expected_total, None, on_progress)
+}
+
+/// 多源续传；换源后仍按发布时固定的 SHA-256 校验，损坏内容不能进入解压步骤。
+pub fn download_verified(
+    urls: &[String],
+    part: &Path,
+    expected_total: u64,
+    sha256: &str,
+    on_progress: OnProgress<'_>,
+) -> Result<()> {
+    download_inner(urls, part, expected_total, Some(sha256), on_progress)
+}
+
+fn download_inner(
+    urls: &[String],
+    part: &Path,
+    expected_total: u64,
+    sha256: Option<&str>,
+    on_progress: OnProgress<'_>,
+) -> Result<()> {
+    anyhow::ensure!(!urls.is_empty(), "没有下载地址");
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_connect(Some(std::time::Duration::from_secs(15)))
+        .timeout_resolve(Some(std::time::Duration::from_secs(15)))
+        .timeout_recv_response(Some(std::time::Duration::from_secs(20)))
+        // 词典每次连接最多读三分钟，再续传；保留慢网传输所需的总时间。
+        .timeout_recv_body(sha256.map(|_| std::time::Duration::from_secs(180)))
         // 不设总超时：慢网上这些文件本来就要几分钟到二十分钟
         .build()
         .into();
@@ -50,14 +76,25 @@ pub fn download_resumable(
     }
     let mut last_error = String::new();
 
-    for attempt in 0..RESUME_ATTEMPTS {
+    for attempt in 0..=RESUME_ATTEMPTS {
         if received >= expected_total {
-            return Ok(());
+            if sha256.is_none_or(|expected| {
+                crate::sha256_of(part).is_ok_and(|got| got.eq_ignore_ascii_case(expected))
+            }) {
+                return Ok(());
+            }
+            last_error = "文件 SHA-256 校验失败，已丢弃损坏内容并尝试其他下载源".into();
+            std::fs::remove_file(part).context("删除损坏的下载文件失败")?;
+            received = 0;
+        }
+        if attempt == RESUME_ATTEMPTS {
+            break;
         }
         if attempt > 0 {
             std::thread::sleep(std::time::Duration::from_secs((attempt as u64).min(8)));
         }
 
+        let url = &urls[attempt % urls.len()];
         let mut request = agent.get(url).header("User-Agent", USER_AGENT);
         if received > 0 {
             request = request.header("Range", &format!("bytes={received}-"));
@@ -72,6 +109,19 @@ pub fn download_resumable(
 
         // 206 才是「接着给」；回 200 说明它不认 Range，整个文件又来一遍，只能从头写
         let resumed = response.status().as_u16() == 206;
+        if resumed
+            && !valid_content_range(
+                response
+                    .headers()
+                    .get("content-range")
+                    .and_then(|h| h.to_str().ok()),
+                received,
+                expected_total,
+            )
+        {
+            last_error = "服务器返回的续传范围与请求不一致".into();
+            continue;
+        }
         if received > 0 && !resumed {
             received = 0;
         }
@@ -93,6 +143,10 @@ pub fn download_resumable(
             match reader.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
+                    if received + read as u64 > expected_total {
+                        last_error = "服务器返回的文件超过发布大小".into();
+                        break;
+                    }
                     file.write_all(&buffer[..read]).context("写入失败")?;
                     received += read as u64;
                     on_progress(received, expected_total);
@@ -110,14 +164,28 @@ pub fn download_resumable(
         received = std::fs::metadata(part).map(|m| m.len()).unwrap_or(received);
     }
 
-    if received >= expected_total {
-        return Ok(());
-    }
     anyhow::bail!(
         "下载中断，续了 {RESUME_ATTEMPTS} 次还是没下完（{:.1} / {:.1} MB）。已经下到的部分留着了，再试一次会从断点接着下。最后一次的报错：{last_error}",
         received as f64 / 1024.0 / 1024.0,
         expected_total as f64 / 1024.0 / 1024.0
     )
+}
+
+fn valid_content_range(value: Option<&str>, offset: u64, total: u64) -> bool {
+    let Some(range) = value.and_then(|s| s.strip_prefix("bytes ")) else {
+        return false;
+    };
+    let Some((bounds, size)) = range.split_once('/') else {
+        return false;
+    };
+    let Some((start, end)) = bounds.split_once('-') else {
+        return false;
+    };
+    start.parse::<u64>().ok() == Some(offset)
+        && size.parse::<u64>().ok() == Some(total)
+        && end
+            .parse::<u64>()
+            .is_ok_and(|end| end >= offset && end < total)
 }
 
 /// 把临时文件变成最终文件。
@@ -157,6 +225,95 @@ pub fn finish(part: &Path, dest: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_requires_the_requested_offset_and_total() {
+        assert!(valid_content_range(Some("bytes 4-7/8"), 4, 8));
+        for range in [
+            None,
+            Some("bytes 0-7/8"),
+            Some("bytes 4-7/9"),
+            Some("bytes 4-8/8"),
+        ] {
+            assert!(!valid_content_range(range, 4, 8));
+        }
+    }
+
+    #[test]
+    fn partial_downloads_resume_or_restart_when_range_is_ignored() {
+        for resumed in [true, false] {
+            let dir = dir(if resumed { "range" } else { "restart" });
+            let part = dir.join("dict.part");
+            std::fs::write(&part, b"go").unwrap();
+            let expected = dir.join("expected");
+            std::fs::write(&expected, b"good").unwrap();
+            let hash = crate::sha256_of(&expected).unwrap();
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/dict", listener.local_addr().unwrap());
+            let worker = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                while !request.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                assert!(
+                    String::from_utf8(request)
+                        .unwrap()
+                        .to_ascii_lowercase()
+                        .contains("range: bytes=2-")
+                );
+                let response = if resumed {
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 2-3/4\r\nContent-Length: 2\r\nConnection: close\r\n\r\nod"
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ngood"
+                };
+                stream.write_all(response.as_bytes()).unwrap();
+            });
+            download_verified(&[url], &part, 4, &hash, &mut |_, _| {}).unwrap();
+            assert_eq!(std::fs::read(part).unwrap(), b"good");
+            worker.join().unwrap();
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_corrupt_source_falls_back_and_only_verified_bytes_are_accepted() {
+        let dir = dir("verified-fallback");
+        let expected = dir.join("expected");
+        std::fs::write(&expected, b"good").unwrap();
+        let hash = crate::sha256_of(&expected).unwrap();
+        let mut urls = Vec::new();
+        let mut workers = Vec::new();
+        for body in ["evil", "good"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            urls.push(format!("http://{}/dict", listener.local_addr().unwrap()));
+            workers.push(std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut buf = [0; 4096];
+                stream.read(&mut buf).unwrap();
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{body}"
+                )
+                .unwrap();
+            }));
+        }
+        let part = dir.join("dict.part");
+        download_verified(&urls, &part, 4, &hash, &mut |_, _| {}).unwrap();
+        assert_eq!(std::fs::read(part).unwrap(), b"good");
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(

@@ -48,7 +48,10 @@ pub fn status(root: &Path) -> TokenizerStatus {
     let in_library = jp_tokenizer::locate_in_library(root);
     let source = if in_library.is_none() {
         "app"
-    } else if in_library.as_ref().is_some_and(|(_, dict)| dict.starts_with(&bundled_dir)) {
+    } else if in_library
+        .as_ref()
+        .is_some_and(|(_, dict)| dict.starts_with(&bundled_dir))
+    {
         "library"
     } else {
         "venv"
@@ -134,53 +137,56 @@ pub fn download(root: &Path, mut on_progress: impl FnMut(DownloadProgress)) -> R
     // 已经下好过就别再下（两条路同时点，第二条走这儿）
     if dic.is_file() && sha256_of(&dic).ok().as_deref() == Some(DICT_SHA256) {
         jp_tokenizer::write_embedded_resources(&dest)?;
-        return Ok(Installed { bytes: DICT_BYTES, dir: dest.display().to_string() });
+        return Ok(Installed {
+            bytes: DICT_BYTES,
+            dir: dest.display().to_string(),
+        });
     }
 
     let xz = dest.join("system.dic.xz.part");
-    crate::net::download_resumable(DICT_URL, &xz, DICT_DOWNLOAD_BYTES, &mut |received, total| {
-        on_progress(DownloadProgress { received, total, stage: "downloading" })
+    // 与更新模块相同的发布附件镜像。所有来源都必须匹配内置校验值。
+    let urls = std::iter::once(DICT_URL.to_string())
+        .chain(
+            [
+                "https://ghfast.top/",
+                "https://gh-proxy.com/",
+                "https://ghproxy.net/",
+            ]
+            .into_iter()
+            .map(|mirror| format!("{mirror}{DICT_URL}")),
+        )
+        .collect::<Vec<_>>();
+    crate::net::download_verified(
+        &urls,
+        &xz,
+        DICT_DOWNLOAD_BYTES,
+        DICT_XZ_SHA256,
+        &mut |received, total| {
+            on_progress(DownloadProgress {
+                received,
+                total,
+                stage: "downloading",
+            })
+        },
+    )
+    .with_context(|| {
+        format!("词典下载失败。也可用浏览器下载 {DICT_URL}，然后在应用里导入 system.dic.xz")
     })?;
 
-    let got = sha256_of(&xz)?;
-    if !got.eq_ignore_ascii_case(DICT_XZ_SHA256) {
-        let _ = std::fs::remove_file(&xz);
-        anyhow::bail!("下回来的压缩包校验不过（期望 {DICT_XZ_SHA256}，实际 {got}），已删掉");
-    }
-
-    on_progress(DownloadProgress { received: 0, total: DICT_BYTES, stage: "extracting" });
-    let part = dest.join("system.dic.part");
-    {
-        let mut input = std::io::BufReader::new(
-            std::fs::File::open(&xz).with_context(|| format!("打不开 {}", xz.display()))?,
-        );
-        let mut output = std::io::BufWriter::new(
-            std::fs::File::create(&part).with_context(|| format!("建不了 {}", part.display()))?,
-        );
-        lzma_rs::xz_decompress(&mut input, &mut output).map_err(|err| {
-            anyhow::anyhow!("解压失败：{err}")
-        })?;
-        use std::io::Write;
-        output.flush().ok();
-    }
+    on_progress(DownloadProgress {
+        received: 0,
+        total: DICT_BYTES,
+        stage: "extracting",
+    });
+    let installed = install_locked(root, &xz, true)?;
     let _ = std::fs::remove_file(&xz);
 
-    let got = sha256_of(&part)?;
-    if !got.eq_ignore_ascii_case(DICT_SHA256) {
-        let _ = std::fs::remove_file(&part);
-        anyhow::bail!("解开的词典校验不过（期望 {DICT_SHA256}，实际 {got}），已删掉");
-    }
-
-    jp_tokenizer::write_embedded_resources(&dest)?;
-    std::fs::rename(&part, &dic).with_context(|| format!("改名到 {} 失败", dic.display()))?;
-
-    // 装完当场加载一次，装不上就把这份删掉
-    if let Err(err) = jp_tokenizer::Analyzer::from_sudachipy(&dest, &dic) {
-        let _ = std::fs::remove_dir_all(&dest);
-        anyhow::bail!("下回来的词典加载不了，已删除：{err}");
-    }
-    on_progress(DownloadProgress { received: DICT_BYTES, total: DICT_BYTES, stage: "done" });
-    Ok(Installed { bytes: DICT_BYTES, dir: dest.display().to_string() })
+    on_progress(DownloadProgress {
+        received: DICT_BYTES,
+        total: DICT_BYTES,
+        stage: "done",
+    });
+    Ok(installed)
 }
 
 /// 复制结果。
@@ -193,51 +199,114 @@ pub struct Installed {
     pub dir: String,
 }
 
-/// 把 `from` 目录里的那一份 Sudachi 词典复制进 `root/sudachi/`。
-///
-/// `from` 选哪一层都行，见 [`jp_tokenizer::find_sudachipy_source`]。
-/// 先写 `.part` 再改名：207MB 复制到一半断电/取消时，留下的是一个半截的 `.part`，
-/// 而不是一个「看起来齐了、加载时才炸」的 `system.dic`。
+/// 导入完整的旧版目录、单独的 .dic，或发布页上的 system.dic.xz。
+/// 在独立暂存目录里解压、补齐配置并实际加载，成功前不改当前词典。
 pub fn install(root: &Path, from: &Path) -> Result<Installed> {
-    let (resources, dict) = jp_tokenizer::find_sudachipy_source(from).with_context(|| {
-        format!(
-            "{} 里没有 Sudachi 词典（要找的是 sudachi.json 和 system.dic）",
-            from.display()
-        )
-    })?;
+    let _queued = DOWNLOADING.lock().unwrap_or_else(|err| err.into_inner());
+    install_locked(root, from, false)
+}
 
-    let dest = root.join(jp_tokenizer::BUNDLED_DIR);
-    std::fs::create_dir_all(&dest).with_context(|| format!("建不了 {}", dest.display()))?;
-
-    let mut bytes = 0u64;
-    for name in jp_tokenizer::RESOURCE_FILES {
-        let src = resources.join(name);
-        // rewrite.def 之外都是必需的；缺了就让 copy 自己报错，别假装成功
-        if !src.is_file() && name == "rewrite.def" {
-            continue;
+fn install_locked(root: &Path, from: &Path, downloaded_xz: bool) -> Result<Installed> {
+    let (resources, dict) = if from.is_file() {
+        (None, from.to_path_buf())
+    } else if let Some((resources, dict)) = jp_tokenizer::find_sudachipy_source(from) {
+        (Some(resources), dict)
+    } else {
+        let dict = ["system.dic", "system.dic.xz", "resources/system.dic",
+                    "resources/system.dic.xz", "sudachi/system.dic", "sudachi/system.dic.xz"]
+            .iter().map(|name| from.join(name)).find(|p| p.is_file())
+            .with_context(|| format!("{} 里没有 Sudachi 词典。请选择 system.dic.xz、解压后的 system.dic 或包含它的目录；无需另找 sudachi.json", from.display()))?;
+        (None, dict)
+    };
+    let compressed = downloaded_xz
+        || dict
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("xz"));
+    anyhow::ensure!(
+        compressed
+            || dict
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("dic")),
+        "请选择 Sudachi 的 system.dic.xz 或 .dic 文件；查词用的 Yomitan ZIP 不能作为分词词典"
+    );
+    if compressed {
+        anyhow::ensure!(
+            sha256_of(&dict)? == DICT_XZ_SHA256,
+            "压缩包校验失败：请下载完整的 system.dic.xz（{DICT_DOWNLOAD_BYTES} 字节）"
+        );
+    }
+    std::fs::create_dir_all(root)?;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stage = root.join(format!(".sudachi-install-{}-{id}", std::process::id()));
+    std::fs::create_dir(&stage).context("创建词典暂存目录失败")?;
+    struct Cleanup(PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
         }
-        bytes += copy_atomically(&src, &dest.join(name))?;
     }
-    bytes += copy_atomically(&dict, &dest.join("system.dic"))?;
-
-    // 复制完立刻验一次：加载不起来就把这份删掉，免得它顶掉下次的查找
-    if let Err(err) = jp_tokenizer::Analyzer::from_sudachipy(&dest, &dest.join("system.dic")) {
-        let _ = std::fs::remove_dir_all(&dest);
-        anyhow::bail!("复制过来的词典加载不了，已删除：{err}");
+    let _cleanup = Cleanup(stage.clone());
+    jp_tokenizer::write_embedded_resources(&stage)?;
+    if let Some(resources) = resources {
+        for name in jp_tokenizer::RESOURCE_FILES {
+            let src = resources.join(name);
+            if src.is_file() {
+                std::fs::copy(&src, stage.join(name))?;
+            }
+        }
     }
-
+    let staged_dict = stage.join("system.dic");
+    if compressed {
+        let mut input = std::io::BufReader::new(std::fs::File::open(&dict)?);
+        let mut output = std::io::BufWriter::new(std::fs::File::create(&staged_dict)?);
+        lzma_rs::xz_decompress(&mut input, &mut output)
+            .map_err(|err| anyhow::anyhow!("解压失败：{err}"))?;
+        use std::io::Write;
+        output.flush().context("写入解压后的词典失败")?;
+        drop(output);
+        anyhow::ensure!(
+            sha256_of(&staged_dict)? == DICT_SHA256,
+            "解压后的词典校验失败"
+        );
+    } else {
+        std::fs::copy(&dict, &staged_dict)
+            .with_context(|| format!("复制 {} 失败", dict.display()))?;
+    }
+    // 引擎会直接切片读取 272 字节的头；短文件不能交给它。
+    anyhow::ensure!(
+        std::fs::metadata(&staged_dict)?.len() >= 272,
+        "词典文件不完整，原有词典已保留"
+    );
+    // 验证加载和分词；丢弃 analyzer 后才移动文件，避免 Windows 文件映射锁。
+    std::panic::catch_unwind(|| -> Result<()> {
+        let analyzer = jp_tokenizer::Analyzer::from_sudachipy(&stage, &staged_dict)
+            .context("词典加载失败，原有词典已保留")?;
+        analyzer.analyze("夜行列車").context("词典分词验证失败")?;
+        Ok(())
+    })
+    .map_err(|_| anyhow::anyhow!("词典格式损坏或不兼容，原有词典已保留"))??;
+    let bytes = std::fs::metadata(&staged_dict)?.len();
+    let dest = root.join(jp_tokenizer::BUNDLED_DIR);
+    let backup = root.join(format!(".sudachi-previous-{}-{id}", std::process::id()));
+    let had_previous = dest.exists();
+    if had_previous {
+        std::fs::rename(&dest, &backup).context("无法替换正在使用的词典，原有词典已保留")?;
+    }
+    if let Err(err) = std::fs::rename(&stage, &dest) {
+        if had_previous {
+            std::fs::rename(&backup, &dest)
+                .with_context(|| format!("安装失败：{err}；旧词典保存在 {}", backup.display()))?;
+        }
+        return Err(err).context("安装词典失败");
+    }
+    if had_previous {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
     Ok(Installed {
         bytes,
         dir: dest.display().to_string(),
     })
-}
-
-fn copy_atomically(src: &Path, dest: &Path) -> Result<u64> {
-    let part = dest.with_extension("part");
-    let bytes = std::fs::copy(src, &part)
-        .with_context(|| format!("复制 {} 失败", src.display()))?;
-    std::fs::rename(&part, dest).with_context(|| format!("改名到 {} 失败", dest.display()))?;
-    Ok(bytes)
 }
 
 /// 迁移时顺带把源库的那一份搬过来。
@@ -307,6 +376,65 @@ mod tests {
 
     /// 真词典在开发树里；没有就跳过（CI 上没有 venv）
     #[test]
+    fn a_bad_import_preserves_the_installed_dictionary() {
+        let root = dir("preserve");
+        let dest = root.join("sudachi");
+        std::fs::create_dir(&dest).unwrap();
+        std::fs::write(dest.join("system.dic"), b"existing dictionary").unwrap();
+        let bad = root.join("bad.dic");
+        std::fs::write(&bad, b"not a dictionary").unwrap();
+        assert!(install(&root, &bad).is_err());
+        assert_eq!(
+            std::fs::read(dest.join("system.dic")).unwrap(),
+            b"existing dictionary"
+        );
+        let bad_xz = root.join("system.dic.xz");
+        std::fs::write(&bad_xz, b"incomplete download").unwrap();
+        assert!(
+            install(&root, &bad_xz)
+                .unwrap_err()
+                .to_string()
+                .contains("校验失败")
+        );
+        assert_eq!(
+            std::fs::read(dest.join("system.dic")).unwrap(),
+            b"existing dictionary"
+        );
+        assert!(!std::fs::read_dir(&root).unwrap().any(|p| {
+            p.unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".sudachi-")
+        }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_standalone_dictionary_needs_no_external_config() {
+        let Some((_, dict)) = jp_tokenizer::locate_in_library(Path::new(r"D:\jp_corpus")) else {
+            return;
+        };
+        let root = dir("bare-file");
+        install(&root, &dict).unwrap();
+        assert!(status(&root).ready);
+        // 再从只含 system.dic 的目录导入，覆盖已有词典。
+        let bare = dir("bare-folder");
+        std::fs::copy(&dict, bare.join("system.dic")).unwrap();
+        install(&root, &bare).unwrap();
+        let dest = root.join("sudachi");
+        for name in jp_tokenizer::RESOURCE_FILES {
+            assert!(dest.join(name).is_file());
+        }
+        let analyzer =
+            jp_tokenizer::Analyzer::from_sudachipy(&dest, &dest.join("system.dic")).unwrap();
+        assert!(!analyzer.analyze("夜行列車").unwrap().is_empty());
+        drop(analyzer);
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(bare).unwrap();
+    }
+
+    /// 真词典在开发树里；没有就跳过（CI 上没有 venv）
+    #[test]
     fn installing_the_real_dictionary_makes_the_library_ready() {
         let source = Path::new(r"D:\jp_corpus");
         if jp_tokenizer::locate_sudachipy(source).is_none() {
@@ -315,7 +443,11 @@ mod tests {
         }
         let root = dir("install-real");
         let installed = install(&root, source).unwrap();
-        assert!(installed.bytes > 100_000_000, "{} 字节太小", installed.bytes);
+        assert!(
+            installed.bytes > 100_000_000,
+            "{} 字节太小",
+            installed.bytes
+        );
 
         let s = status(&root);
         assert!(s.ready && s.source == "library");

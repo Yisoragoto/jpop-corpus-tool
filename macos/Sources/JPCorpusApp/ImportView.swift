@@ -18,7 +18,13 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 openExistingBar
-                TokenizerCard(model: model, onPickDictionary: { pick.present(.dictionary) })
+                TokenizerCard(model: model, onPickDictionary: {
+                    Task {
+                        if let url = await OpenPanels.chooseTokenizerDictionary(), let client = app.client {
+                            await model.installDictionary(from: url, client: client)
+                        }
+                    }
+                })
                 sourceBar
                 if app.client != nil {
                     DisclosureGroup("语料库文件夹") { WatchedFoldersView().frame(height: 180) }
@@ -149,9 +155,9 @@ private struct TokenizerCard: View {
                         HStack {
                             Button("下载词典（43 MB）") { Task { await model.downloadDictionary(app: app) } }
                                 .disabled(model.downloading)
-                            Button("从文件夹复制…", action: onPickDictionary)
+                            Button("导入词典文件或文件夹…", action: onPickDictionary)
                                 .disabled(model.downloading)
-                                .help("已经有一份的话（另一个语料库目录的 sudachi/，或 0.1.x 的项目目录），直接复制，不用下载")
+                                .help("选择 system.dic.xz、system.dic 或旧版词典目录；也可用浏览器下载后导入")
                         }
                     }
                 } else {

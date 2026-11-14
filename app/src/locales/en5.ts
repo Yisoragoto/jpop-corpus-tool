@@ -1,5 +1,10 @@
 // 英文：页面（词典、首页、导入、检索、曲库、刮削、设置）和零散工具（键是中文原文，见 i18n.ts）
 export const en5: Record<string, string> = {
+  "选择 Sudachi 词典文件（.xz 或 .dic）": "Choose a Sudachi dictionary file (.xz or .dic)",
+  "正在安装词典…（解压或复制约 207 MB）": "Installing dictionary… (extracting or copying about 207 MB)",
+  "导入词典文件…": "Import dictionary file…",
+  "支持 system.dic.xz、system.dic 或旧版词典目录；下载失败时可以用浏览器下载后导入。": "Accepts system.dic.xz, system.dic or an existing dictionary folder. If downloading fails, download in a browser and import the file.",
+  "词典保存在 {dir}": "Dictionary saved in {dir}",
   "歌词后台任务": "Background lyrics task",
   "逐首预览与更换": "Preview and replace individual songs",
   "已补逐字": "Word timing added",
@@ -723,7 +728,6 @@ export const en5: Record<string, string> = {
   "选一个有 Sudachi 词典的目录": "Choose a folder with a Sudachi dictionary",
   "还没有。振假名和分词要用它，播放和查词不受影响。": "Not installed. Furigana and tokenization need it; playback and lookup don't.",
   "已经有一份的话，复制比下载快": "If you already have one, copying is faster than downloading",
-  "放在 {dir}，删掉就回到自带的那一份": "Stored in {dir}. Delete it to go back to the bundled one",
   "来源文件夹 · 只看这一层": "Source folder · this level only",
   "来源文件夹 · 连子文件夹一起看": "Source folder · including subfolders",
   "查不了新歌：{err}": "Couldn't check for new songs: {err}",

@@ -178,3 +178,34 @@ lemma 本身就是辞书形，结果造出「忘れるする」「見るする�
 ```
 
 回归测试在 `tests/test_word_lookup.py`（无 Qt 环境自动跳过）。
+
+## 词典下载与离线导入（2026-11 修复）
+
+v0.3.5 的 Windows 与 macOS 客户端共用 jp-setup 下载词典，但下载模块只使用
+GitHub Releases；应用更新的镜像回退此前没有用于词典。手动导入又要求同时存在
+sudachi.json 和 system.dic，所以发布附件 system.dic.xz，以及单独解压出的
+system.dic 都无法直接导入。这与发布附件缺失或哈希变化无关。
+
+修复后的行为：
+
+- GitHub 直连失败或传输超时后依次尝试更新模块已使用的公共镜像
+  ghfast.top、gh-proxy.com、ghproxy.net；这些地址不保证可用性或速度。
+- 跨来源续传检查 Content-Range 的起点与总大小，下载完成后检查固定 SHA-256。
+  校验失败会清除损坏内容再尝试其他源；解压后的词典也检查固定 SHA-256。
+- Windows 显式启用 ureq 的 win-system-proxy，避免依赖其他 crate 的特性合并。
+  macOS 的 ureq 路径读取代理环境变量，不会自动使用系统代理设置。
+  可以通过镜像或浏览器下载后离线导入，使用代理不是安装词典的必要条件。
+- 两端均可选择 system.dic.xz、解压后的 .dic、只含词典的目录或旧版完整目录。
+  裸词典自动补齐内置配置；完整旧目录继续使用原有配置。
+  .xz 接受本项目发布的固定版本，其他压缩格式需先解压成 .dic。
+- 安装先在独立目录校验、加载并试分词，成功后才替换现有词典。
+  损坏、过短或不兼容的文件会报错，保留原有词典。
+
+旧版 v0.3.5 临时处理：解压 system.dic.xz，将 system.dic 与
+rust/crates/jp-tokenizer/resources/ 下的 sudachi.json、char.def、unk.def、
+rewrite.def 放在同一文件夹，再在应用中选择该文件夹导入。
+查词使用的 Yomitan ZIP 不能当作分词词典。
+
+本地验证：jp-setup 的十项离线回归（真实词典文件/目录安装、失败保护、镜像损坏回退、
+206 续传与 200 重下、范围检查等）；原有依赖外网失败重试的测试不在离线回归内。
+macOS 界面还需要在 macOS 上编译和运行验证。

@@ -62,14 +62,15 @@ export function SudachiCard({ icon, onError, onChanged }: Props) {
 
   useEffect(refresh, [refresh]);
 
-  const install = useCallback(async () => {
+  const install = useCallback(async (directory = false) => {
     const picked = await openDialog({
-      directory: true,
-      title: tr("选一个有 Sudachi 词典的目录"),
+      directory,
+      title: directory ? tr("选一个有 Sudachi 词典的目录") : tr("选择 Sudachi 词典文件（.xz 或 .dic）"),
+      ...(directory ? {} : { filters: [{ name: "Sudachi", extensions: ["xz", "dic"] }] }),
     });
     if (typeof picked !== "string") return;
     setBusy(true);
-    setNote(tr("正在复制…（207MB，要几秒）"));
+    setNote(tr("正在安装词典…（解压或复制约 207 MB）"));
     try {
       const done = await api.tokenizerInstall(picked);
       setNote(
@@ -138,15 +139,17 @@ export function SudachiCard({ icon, onError, onChanged }: Props) {
         )}
         <CommandButton
           icon="folder"
-          label={busy ? tr("处理中…") : status?.ready === true ? tr("换一份…") : tr("从目录导入…")}
-          onClick={() => void install()}
+          label={busy ? tr("处理中…") : tr("导入词典文件…")}
+          onClick={() => void install(false)}
           disabled={busy}
           title={tr("已经有一份的话，复制比下载快")}
         />
+        <CommandButton icon="folder" label={tr("从目录导入…")} onClick={() => void install(true)} disabled={busy} />
       </SettingCard>
+      <SettingNote>{tr("支持 system.dic.xz、system.dic 或旧版词典目录；下载失败时可以用浏览器下载后导入。")}</SettingNote>
       {note !== "" && <SettingNote>{note}</SettingNote>}
       {status !== null && status.source !== "app" && (
-        <SettingNote>{tr("放在 {dir}，删掉就回到自带的那一份", { dir: status.bundledDir })}</SettingNote>
+        <SettingNote>{tr("词典保存在 {dir}", { dir: status.bundledDir })}</SettingNote>
       )}
     </>
   );

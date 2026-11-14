@@ -16,7 +16,6 @@ export const en3: Record<string, string> = {
   // SudachiCard.tsx
   "随程序自带": "Bundled with the app",
   "语料库目录里的": "In the corpus folder",
-  "正在复制…（207MB，要几秒）": "Copying… (207 MB, a few seconds)",
   "装好了：{toFixed} MB → {dir}。{tokenized}": "Installed: {toFixed} MB → {dir}. {tokenized}",
   "下载中 {toFixed} / {toFixed2} MB": "Downloading {toFixed} / {toFixed2} MB",
   "解压中…（207 MB）": "Extracting… (207 MB)",
@@ -24,7 +23,6 @@ export const en3: Record<string, string> = {
   "下载（{toFixed} MB）": "Download ({toFixed} MB)",
   "从本仓库的发布里下一份，校验后解压进当前语料库目录": "Downloads it from this project's releases, verifies it and extracts it into the current corpus folder",
   "处理中…": "Working…",
-  "换一份…": "Replace…",
   "从目录导入…": "Import from folder…",
 
   // TimelineTree.tsx

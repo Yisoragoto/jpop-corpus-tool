@@ -1,4 +1,7 @@
 {
+ "选择 system.dic.xz、system.dic 或包含词典的文件夹": "Choose system.dic.xz, system.dic or a dictionary folder",
+ "导入词典文件或文件夹…": "Import dictionary file or folder…",
+ "选择 system.dic.xz、system.dic 或旧版词典目录；也可用浏览器下载后导入": "Choose system.dic.xz, system.dic or an existing dictionary folder; you can also download in a browser and import",
  " · 已停止": " · Stopped",
  " · 点词查词，点空白处从这里放，右键检索 / 循环": " · Click a word to look it up, click empty space to play from here, right-click to search or loop",
  " 等 {0} 位": " and {0} others",

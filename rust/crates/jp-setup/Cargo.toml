@@ -12,7 +12,7 @@ description = "Tauri-free setup plumbing for JPOP Corpus Tool clients: resumable
 anyhow.workspace = true
 serde.workspace = true
 # 下载：断点续传。纯 Rust，不要 C 工具链之外的东西
-ureq = "3"
+ureq = { version = "3", features = ["win-system-proxy"] }
 sha2 = "0.10"
 # 分词词典下回来是 .xz（217MB → 43MB）。纯 Rust 实现
 lzma-rs = "0.3"

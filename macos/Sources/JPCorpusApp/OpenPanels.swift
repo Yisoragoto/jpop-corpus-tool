@@ -17,6 +17,17 @@ enum OpenPanels {
         return await run(panel)
     }
 
+    /// 分词词典允许直接选择发布附件，不要求用户准备配置文件。
+    static func chooseTokenizerDictionary() async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.message = L10n.t("选择 system.dic.xz、system.dic 或包含词典的文件夹")
+        panel.prompt = L10n.t("选择")
+        return await run(panel)
+    }
+
     /// 一个文件夹（音乐文件夹之类）
     static func chooseFolder(message: String) async -> URL? {
         let panel = NSOpenPanel()
