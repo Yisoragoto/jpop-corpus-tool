@@ -1,4 +1,5 @@
 {
+ "安装分词词典": "Installing tokenizer dictionary",
  "选择 system.dic.xz、system.dic 或包含词典的文件夹": "Choose system.dic.xz, system.dic or a dictionary folder",
  "导入词典文件或文件夹…": "Import dictionary file or folder…",
  "选择 system.dic.xz、system.dic 或旧版词典目录；也可用浏览器下载后导入": "Choose system.dic.xz, system.dic or an existing dictionary folder; you can also download in a browser and import",

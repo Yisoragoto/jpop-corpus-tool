@@ -13,6 +13,7 @@ public final class ImportModel {
     public private(set) var untokenized = 0
     public private(set) var dictionaryJob: JobProgress<DictionaryReady>?
     public private(set) var dictionaryMessage: String?
+    public private(set) var installingDictionary = false
 
     public private(set) var sources: [URL] = []
     public private(set) var scanning = false
@@ -25,6 +26,7 @@ public final class ImportModel {
 
     public var importing: Bool { importJob?.running == true }
     public var downloading: Bool { dictionaryJob?.running == true }
+    public var dictionaryBusy: Bool { installingDictionary || downloading }
 
     public func refresh(_ client: any CorpusCalling) async {
         do {
@@ -129,6 +131,7 @@ public final class ImportModel {
     // MARK: 分词词典
 
     public func downloadDictionary(app: AppModel) async {
+        guard !dictionaryBusy else { return }
         guard let client = app.client else {
             errorMessage = Self.noLibrary
             return
@@ -154,6 +157,10 @@ public final class ImportModel {
     }
 
     public func installDictionary(from url: URL, client: any CorpusCalling) async {
+        guard !dictionaryBusy else { return }
+        // Set before the first await: opening another library must see the work in flight.
+        installingDictionary = true
+        defer { installingDictionary = false }
         dictionaryMessage = "正在复制词典（约 207 MB）…"
         let ok = url.startAccessingSecurityScopedResource()
         defer { if ok { url.stopAccessingSecurityScopedResource() } }

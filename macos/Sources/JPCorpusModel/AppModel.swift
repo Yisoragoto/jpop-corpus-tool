@@ -323,6 +323,7 @@ public final class AppModel {
         guard let client else { return [] }
         var names: [String] = []
         if importer.scanning { names.append("扫描导入文件") }
+        if importer.installingDictionary { names.append("安装分词词典") }
         // 不写成 `a || (try? await …)`：|| 的右边是不支持 async 的自动闭包
         let importRunning = (try? await client.importProgress())?.running == true
         if importer.importing || importRunning { names.append("导入") }

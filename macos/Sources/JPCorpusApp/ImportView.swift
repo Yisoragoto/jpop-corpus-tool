@@ -154,9 +154,9 @@ private struct TokenizerCard: View {
                             .foregroundStyle(.secondary)
                         HStack {
                             Button("下载词典（43 MB）") { Task { await model.downloadDictionary(app: app) } }
-                                .disabled(model.downloading)
+                                .disabled(model.dictionaryBusy)
                             Button("导入词典文件或文件夹…", action: onPickDictionary)
-                                .disabled(model.downloading)
+                                .disabled(model.dictionaryBusy)
                                 .help("选择 system.dic.xz、system.dic 或旧版词典目录；也可用浏览器下载后导入")
                         }
                     }

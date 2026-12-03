@@ -4,6 +4,55 @@ import XCTest
 
 final class AppModelTests: XCTestCase {
     @MainActor
+    func testOfflineDictionaryInstallBlocksSwitchAndReleasesAfterSuccessOrFailure() async throws {
+        for fail in [false, true] {
+            let suite = "offline-install-\(UUID())"
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let recorder = OpenRecorder()
+            let app = AppModel(defaults: defaults, openClient: { await recorder.open($0) })
+            let oldFolder = FileManager.default.temporaryDirectory.appendingPathComponent("old-\(UUID())")
+            await app.createOrOpen(folder: oldFolder)
+            let corpus = await recorder.corpus
+            let importer = app.importer
+            await corpus.hold("tokenizerInstall")
+            await corpus.setInstallFailure(fail)
+            let install = Task { await importer.installDictionary(
+                from: URL(fileURLWithPath: "/tmp/system.dic"), client: corpus) }
+            for _ in 0..<100 {
+                if await corpus.isParked("tokenizerInstall") { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let parked = await corpus.isParked("tokenizerInstall")
+            XCTAssertTrue(parked)
+            XCTAssertTrue(importer.installingDictionary)
+            XCTAssertTrue(importer.dictionaryBusy)
+            // Cancelling a Swift task does not stop synchronous FFI work.
+            install.cancel()
+            let other = FileManager.default.temporaryDirectory.appendingPathComponent("other-\(UUID())")
+            await app.createOrOpen(folder: other)
+            XCTAssertEqual(app.libraryURL, oldFolder)
+            XCTAssertTrue(app.importer === importer)
+            XCTAssertTrue(app.errorMessage?.contains("安装分词词典") == true)
+            var opened = await recorder.urls
+            XCTAssertEqual(opened.count, 1, "Must refuse before opening the new database")
+            await importer.installDictionary(from: URL(fileURLWithPath: "/tmp/second.dic"), client: corpus)
+            let calls = await corpus.calls
+            XCTAssertEqual(calls.filter { $0.name == "tokenizerInstall" }.count, 1)
+            await corpus.release("tokenizerInstall")
+            await install.value
+            XCTAssertFalse(importer.installingDictionary)
+            XCTAssertFalse(importer.dictionaryBusy)
+            if fail { XCTAssertNotNil(importer.errorMessage) }
+            await app.createOrOpen(folder: other)
+            XCTAssertEqual(app.libraryURL, other)
+            XCTAssertNil(app.errorMessage)
+            opened = await recorder.urls
+            XCTAssertEqual(opened.count, 2)
+        }
+    }
+
+    @MainActor
     func testExistingLibraryDoesNotCreateADatabaseAndSelectionRequiresConfirmation() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("model-open-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

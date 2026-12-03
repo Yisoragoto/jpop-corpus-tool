@@ -75,8 +75,12 @@ actor FakeCorpus: CorpusCalling {
     func cancelImport() async throws { throw FakeError.unexpected("cancelImport") }
     func tokenizerDownload() async throws { throw FakeError.unexpected("tokenizerDownload") }
     func tokenizerProgress() async throws -> JobProgress<DictionaryReady> { throw FakeError.unexpected("tokenizerProgress") }
+    private var failInstall = false
+    func setInstallFailure(_ fail: Bool) { failInstall = fail }
     func tokenizerInstall(from path: String) async throws -> DictionaryReady {
         calls.append(Call(name: "tokenizerInstall", arguments: [path]))
+        await gate("tokenizerInstall")
+        if failInstall { throw FakeError.injected }
         return try decoded(DictionaryReady.self, #"{"bytes":1,"dir":"/tmp/sudachi","tokenized":{"songs":0,"lines":0,"tokens":0,"correctionsRestored":0},"tokenizeError":""}"#)
     }
     func tokenizeMissing() async throws -> Tokenized { throw FakeError.unexpected("tokenizeMissing") }

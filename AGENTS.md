@@ -43,3 +43,34 @@
 - Capture newly discovered, verified workflow pitfalls here with the triggering
   scenario, the prevention rule and its validation command/evidence. Clearly
   label static risks and tests not run; do not record speculation as a fix.
+
+
+# Dictionary and async state lessons
+
+- The published Sudachi asset is system.dic.xz, while old Python installs keep
+  resources in sudachipy/resources and the dictionary in sudachidict_core/resources.
+  Test fresh-library installs from the published archive, a bare .dic and a legacy
+  directory. A developer venv can hide missing-resource bugs on clean machines.
+- Stage, verify and load an imported dictionary before replacing the installed
+  copy. Failed imports must preserve the old dictionary and remove temporary data.
+  Do not recursively remove the live dictionary directory on validation failure.
+- Network access through a browser does not prove native downloads can connect.
+  Verify each platform's actual proxy behavior; do not assume Windows proxy
+  support applies to macOS. Mirrors require the same trusted checksum as origin.
+  Validate Content-Range offsets and sizes before appending resumed downloads.
+- Long synchronous FFI work wrapped in an async Swift method is still in flight
+  after Task.cancel(). Set observable busy state before the first await, keep it
+  through completion/refresh using defer, and include it in AppModel.runningJobs.
+  Disable duplicate UI actions too. A label that says 'copying' is not a busy flag.
+- Test library-switch protection with a held fake FFI call. Assert that no new
+  database is opened during the operation, duplicate installs are ignored, and
+  both success and failure release the guard. Cancelling the wrapper must not
+  release the guard while the fake/core call is still held.
+- Swift async calls cannot be placed directly on the right of || or ?? because
+  those operators use synchronous autoclosures. Await into a local value first.
+- Fix both native Swift entry points and shared Rust behavior when applicable.
+  Rust APIs existing or CI compiling does not prove a macOS UI route is wired
+  correctly. Use bridge decoding tests and native interaction/smoke evidence.
+- Keep internal source POS tags and mapped UPOS separate; use the right field
+  for logic and display. Tokenizer equivalence requires matching configuration
+  plugins as well as the dictionary; see docs/tokenizer.md.
