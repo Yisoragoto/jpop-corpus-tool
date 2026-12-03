@@ -735,10 +735,8 @@ pub fn run_all_with(
     // 4. 补专辑信息（发行类型、曲目数）
     let targets = album_fill_targets(&conn)?;
     announce(&mut tagged, 4, "album", targets.len());
-    if !targets.is_empty() && run_album_fill_with(db_path, targets, resolve, cancelled, &mut |p| tagged(4, p))? {
-        return Ok(true);
-    }
-    Ok(false)
+    Ok(!targets.is_empty()
+        && run_album_fill_with(db_path, targets, resolve, cancelled, &mut |p| tagged(4, p))?)
 }
 
 // ────────────────────────── 歌手照片与资料 ──────────────────────────

@@ -6,6 +6,26 @@
  * 新加的中文没有英文、或者这里有 Rust 里已经删掉的句子，都会报出来。
  */
 export const backendEn: Record<string, string> = {
+  "没有下载地址": "No download URL is available",
+  "文件 SHA-256 校验失败，已丢弃损坏内容并尝试其他下载源": "The file failed SHA-256 verification. Corrupt data was discarded; trying another download source",
+  "删除损坏的下载文件失败": "Could not remove the corrupt download",
+  "服务器返回的续传范围与请求不一致": "The server returned a download range that does not match the request",
+  "服务器返回的文件超过发布大小": "The server returned more data than the published file size",
+  "词典下载失败。也可用浏览器下载 {0}，然后在应用里导入 system.dic.xz": "Dictionary download failed. You can also download {0} in a browser, then import system.dic.xz in the app",
+  "{0} 里没有 Sudachi 词典。请选择 system.dic.xz、解压后的 system.dic 或包含它的目录；无需另找 sudachi.json": "No Sudachi dictionary was found in {0}. Choose system.dic.xz, the extracted system.dic or its folder; a separate sudachi.json is not required",
+  "请选择 Sudachi 的 system.dic.xz 或 .dic 文件；查词用的 Yomitan ZIP 不能作为分词词典": "Choose a Sudachi system.dic.xz or .dic file. A Yomitan lookup ZIP cannot be used as a tokenizer dictionary",
+  "压缩包校验失败：请下载完整的 system.dic.xz（{0} 字节）": "Archive verification failed. Download the complete system.dic.xz ({0} bytes)",
+  "创建词典暂存目录失败": "Could not create the dictionary staging folder",
+  "写入解压后的词典失败": "Could not write the extracted dictionary",
+  "解压后的词典校验失败": "The extracted dictionary failed verification",
+  "词典文件不完整，原有词典已保留": "The dictionary file is incomplete. The existing dictionary was preserved",
+  "词典加载失败，原有词典已保留": "The dictionary could not be loaded. The existing dictionary was preserved",
+  "词典分词验证失败": "The dictionary failed the tokenization check",
+  "词典格式损坏或不兼容，原有词典已保留": "The dictionary format is corrupt or incompatible. The existing dictionary was preserved",
+  "无法替换正在使用的词典，原有词典已保留": "The dictionary in use could not be replaced. The existing dictionary was preserved",
+  "安装失败：{0}；旧词典保存在 {1}": "Installation failed: {0}. The previous dictionary is saved in {1}",
+  "安装词典失败": "Dictionary installation failed",
+
   "匹配线程崩了": "A matching thread crashed",
   "歌词批量任务意外中断，请重试": "The lyrics batch stopped unexpectedly. Please retry.",
   "歌词批量任务正在结束，请稍后重试": "The lyrics batch is finishing. Please retry shortly.",
@@ -680,13 +700,7 @@ export const backendEn: Record<string, string> = {
   "落盘失败：{0}\n改名：{1}\n复制：{2}": "Couldn't save to disk: {0}\nRename: {1}\nCopy: {2}",
   "找不到 Sudachi 词典": "Sudachi dictionary not found",
   "{0}不可用：{1}。设置 → 歌词 → 分词词典里可以导入一份": "{0} unavailable: {1}. You can import a dictionary under Settings → Library → Tokenizer dictionary",
-  "下回来的压缩包校验不过（期望 {0}，实际 {1}），已删掉": "The downloaded archive failed verification (expected {0}, got {1}) and was deleted",
   "解压失败：{0}": "Extraction failed: {0}",
-  "解开的词典校验不过（期望 {0}，实际 {1}），已删掉": "The extracted dictionary failed verification (expected {0}, got {1}) and was deleted",
-  "改名到 {0} 失败": "Couldn't rename to {0}",
-  "下回来的词典加载不了，已删除：{0}": "The downloaded dictionary couldn't be loaded and was deleted: {0}",
-  "{0} 里没有 Sudachi 词典（要找的是 sudachi.json 和 system.dic）": "No Sudachi dictionary in {0} (looking for sudachi.json and system.dic)",
-  "复制过来的词典加载不了，已删除：{0}": "The copied dictionary couldn't be loaded and was deleted: {0}",
 
   // lyrics.rs：保存打轴
   "第 {0} 行有一个时间单位超出了这一行的文字": "Line {0} has a timing unit outside the line's text",

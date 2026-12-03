@@ -282,7 +282,7 @@ fn install_locked(root: &Path, from: &Path, downloaded_xz: bool) -> Result<Insta
     std::panic::catch_unwind(|| -> Result<()> {
         let analyzer = jp_tokenizer::Analyzer::from_sudachipy(&stage, &staged_dict)
             .context("词典加载失败，原有词典已保留")?;
-        analyzer.analyze("夜行列車").context("词典分词验证失败")?;
+        analyzer.analyze("こんにちは").context("词典分词验证失败")?;
         Ok(())
     })
     .map_err(|_| anyhow::anyhow!("词典格式损坏或不兼容，原有词典已保留"))??;
