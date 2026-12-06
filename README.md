@@ -63,7 +63,7 @@
 | 系统 | 文件 | 说明 |
 |---|---|---|
 | Windows 10/11 | `JPOP.Corpus.Tool_x.y.z_x64-setup.exe`（推荐）或 `.msi` | 需要 WebView2 运行时，系统一般已自带，安装程序也会按需引导 |
-| macOS 14+（Apple Silicon） | `JPOP.Corpus.Tool_x.y.z_macOS_arm64.dmg` | 打开后把 `JPOP Corpus` 拖进「应用程序」 |
+| macOS 14+（Apple Silicon 或 Intel） | `JPOP.Corpus.Tool_x.y.z_macOS_universal.dmg` | 打开后把 `JPOP Corpus` 拖进「应用程序」。旧版 `macOS_arm64` 包仅适用于 Apple Silicon |
 
 **macOS 第一次打开**：安装包没有经过 Apple 签名和公证，第一次双击会被拦下。去「系统设置 → 隐私与安全性」，
 在下面找到这个应用，点「仍要打开」；或者在终端里执行一次：

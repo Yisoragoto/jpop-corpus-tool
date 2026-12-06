@@ -65,7 +65,7 @@ Get the latest release from [Releases](https://github.com/Yisoragoto/jpop-corpus
 | System | File | Notes |
 |---|---|---|
 | Windows 10/11 | `JPOP.Corpus.Tool_x.y.z_x64-setup.exe` (recommended) or the `.msi` | Needs the WebView2 runtime, which Windows usually has; the installer offers it if not |
-| macOS 14+ (Apple Silicon) | `JPOP.Corpus.Tool_x.y.z_macOS_arm64.dmg` | Open it and drag `JPOP Corpus` into Applications |
+| macOS 14+ (Apple Silicon or Intel) | `JPOP.Corpus.Tool_x.y.z_macOS_universal.dmg` | Open it and drag `JPOP Corpus` into Applications. Older `macOS_arm64` packages require Apple Silicon |
 
 **Opening it on macOS the first time**: the app is not signed or notarized by Apple, so the first launch is blocked.
 Go to **System Settings → Privacy & Security**, find the app near the bottom and click **Open Anyway**; or run this

@@ -120,29 +120,33 @@ pub fn is_newer(current: &str, candidate: &str) -> bool {
     }
 }
 
-/// 挑能装的那个资产：Windows 上是 NSIS 的 `-setup.exe`，macOS 上是 `_macOS_arm64.dmg`。
-///
-/// 不挑 msi：msi 升级要求 UpgradeCode 一致，而且静默升级的行为和 NSIS 不一样；
-/// 发布说明里也一直把 setup.exe 写成推荐。
+/// Windows 上挑 NSIS 安装包；macOS 优先挑通用包，其次是适合当前架构的包。
 pub fn pick_installer(assets: &[AssetView]) -> Option<AssetView> {
     pick_installer_for(assets, Platform::CURRENT)
 }
 
 /// 同 [`pick_installer`]，平台显式给出
 pub fn pick_installer_for(assets: &[AssetView], platform: Platform) -> Option<AssetView> {
-    assets
-        .iter()
-        .find(|a| match platform {
-            Platform::Windows => a.name.to_ascii_lowercase().ends_with("-setup.exe"),
-            Platform::MacOS => stable_mac_asset_version(&a.name).is_some(),
-        })
-        .cloned()
+    if platform == Platform::Windows {
+        return assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe")).cloned();
+    }
+    platform.mac_architectures().iter().find_map(|arch| {
+        assets.iter().find(|a| mac_asset_version(&a.name, "", arch).is_some()).cloned()
+    })
 }
 
-/// 正式版 macOS 安装包 `JPOP.Corpus.Tool_<版本>_macOS_arm64.dmg` 里的版本号
-fn stable_mac_asset_version(name: &str) -> Option<&str> {
-    let version = name.strip_prefix("JPOP.Corpus.Tool_")?.strip_suffix("_macOS_arm64.dmg")?;
-    semver::Version::parse(version).ok()?;
+fn mac_asset_version<'a>(name: &'a str, channel_suffix: &str, arch: &str) -> Option<&'a str> {
+    let (version, target) = name.strip_prefix("JPOP.Corpus.Tool_")?
+        .strip_suffix(".dmg")?.rsplit_once("_macOS_")?;
+    if target != arch {
+        return None;
+    }
+    let version = version.strip_suffix(channel_suffix)?;
+    let parsed = semver::Version::parse(version).ok()?;
+    // 带 -debug 的包不能被正式更新选中。
+    if channel_suffix.is_empty() && !parsed.pre.is_empty() {
+        return None;
+    }
     Some(version)
 }
 
@@ -167,8 +171,10 @@ pub fn check_asset_name(name: &str) -> Result<()> {
         .strip_suffix("-setup.exe")
         .is_some_and(|stem| !stem.is_empty())
         || debug_asset_version(name).is_some()
-        || channels::debug_asset_version_for(name, Platform::MacOS).is_some()
-        || stable_mac_asset_version(name).is_some();
+        || [Platform::MacOS, Platform::MacOSIntel].into_iter().any(|platform| {
+            channels::debug_asset_version_for(name, platform).is_some()
+                || platform.mac_architectures().iter().any(|arch| mac_asset_version(name, "", arch).is_some())
+        });
     if !allowed || !stem_ok || name.contains("..") {
         bail!("安装包文件名不合规，已拒绝：{name:?}（只允许字母数字和 . _ -，仅接受正式或 debug 安装包）");
     }
@@ -177,6 +183,10 @@ pub fn check_asset_name(name: &str) -> Result<()> {
 
 /// 解析 Releases API 的一条。草稿和解析不出版本号的跳过（返回 None）。
 pub fn parse_release(value: &serde_json::Value) -> Option<ReleaseView> {
+    parse_release_for(value, Platform::CURRENT)
+}
+
+fn parse_release_for(value: &serde_json::Value, platform: Platform) -> Option<ReleaseView> {
     if value.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
         return None;
     }
@@ -212,7 +222,7 @@ pub fn parse_release(value: &serde_json::Value) -> Option<ReleaseView> {
 
     Some(ReleaseView {
         build_id: None,
-        installer: pick_installer(&assets),
+        installer: pick_installer_for(&assets, platform),
         version,
         name: value
             .get("name")
@@ -367,7 +377,8 @@ fn debug_asset_version(name: &str) -> Option<&str> {
 }
 
 fn check_download_size(path: &Path, asset: &AssetView) -> Result<()> {
-    let debug = debug_asset_version(&asset.name).is_some() || channels::debug_asset_version_for(&asset.name, Platform::MacOS).is_some();
+    let debug = [Platform::Windows, Platform::MacOS, Platform::MacOSIntel].into_iter()
+        .any(|platform| channels::debug_asset_version_for(&asset.name, platform).is_some());
     if debug && std::fs::metadata(path)?.len() != asset.size {
         let _ = std::fs::remove_file(path);
         bail!("debug 安装包大小与 latest.json 不一致，已丢弃，请重新检查更新");
@@ -584,11 +595,18 @@ mnt=$(mktemp -d "${TMPDIR:-/tmp}/jpop-update.XXXXXX") || exit 1
 if ! hdiutil attach -nobrowse -noautoopen -readonly -mountpoint "$mnt" "$dmg"; then echo "mount failed"; open "$app"; exit 1; fi
 src=""; for candidate in "$mnt"/*.app; do [ -d "$candidate" ] && { src="$candidate"; break; }; done
 staged="$app.updating"; old="$app.old"
+arch=$(/usr/bin/uname -m)
 ok=0
 if [ -n "$src" ] && rm -rf "$staged" && ditto "$src" "$staged"; then
-  rm -rf "$old"
-  if mv "$app" "$old"; then
-    if mv "$staged" "$app"; then ok=1; rm -rf "$old"; else mv "$old" "$app"; fi
+  # macOS 自带 file；发布环境用的 lipo 在用户机器上可能要求安装开发工具。
+  if /usr/bin/file -b "$staged/Contents/MacOS/JPCorpus" |
+    /usr/bin/grep -Eq "Mach-O .*executable[[:space:]]+$arch([^[:alnum:]_]|$)"; then
+    rm -rf "$old"
+    if mv "$app" "$old"; then
+      if mv "$staged" "$app"; then ok=1; rm -rf "$old"; else mv "$old" "$app"; fi
+    fi
+  else
+    echo "package does not support $arch; reopening the current app"
   fi
 fi
 hdiutil detach -quiet "$mnt" || hdiutil detach -force -quiet "$mnt"
@@ -762,7 +780,7 @@ mod tests {
         assert!(!releases[0].prerelease);
 
         // 这份记录里只有 Windows 安装包：macOS 上编译时没有能装的
-        if Platform::CURRENT == Platform::MacOS {
+        if Platform::CURRENT != Platform::Windows {
             assert!(releases[0].installer.is_none());
             return;
         }

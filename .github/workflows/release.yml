@@ -166,10 +166,10 @@ jobs:
           path: release-assets/*
           if-no-files-found: error
 
-  # macOS 安装包（Apple Silicon，未签名、未公证），两个轨道都出，和 Windows 同时构建。
+  # macOS 通用安装包（Apple Silicon 和 Intel，本地签名，未公证），两个轨道都出，和 Windows 同时构建。
   # Release 由上面的 windows 作业建（debug 是删掉重建），建好之后再把 .dmg 挂上去：
-  #   stable：JPOP.Corpus.Tool_<版本>_macOS_arm64.dmg
-  #   debug ：JPOP.Corpus.Tool_<版本>-debug_macOS_arm64.dmg + latest-macos.json（macOS 客户端的 debug 轨道读它，
+  #   stable：JPOP.Corpus.Tool_<版本>_macOS_universal.dmg
+  #   debug ：JPOP.Corpus.Tool_<版本>-debug_macOS_universal.dmg + latest-macos.json（macOS 客户端的 debug 轨道读它，
   #           格式和 Windows 的 latest.json 一样；构建编号和 Windows 包是同一个）
   macos:
     needs: identity
@@ -187,19 +187,21 @@ jobs:
       - name: Build libjp_ffi.a
         run: |
           test -n "$JPOP_BUILD_ID"
-          ./macos/scripts/build-rust.sh
+          ./macos/scripts/build-rust.sh universal
       - name: App bundle
         working-directory: macos
-        run: ./scripts/bundle.sh
+        run: ./scripts/bundle.sh universal
       - name: Disk image
         run: |
           version="$(node -p "require('./app/package.json').version")"
           test -n "$version"
-          if [ "$CHANNEL" = debug ]; then file="JPOP.Corpus.Tool_${version}-debug_macOS_arm64.dmg"
-          else file="JPOP.Corpus.Tool_${version}_macOS_arm64.dmg"; fi
+          if [ "$CHANNEL" = debug ]; then file="JPOP.Corpus.Tool_${version}-debug_macOS_universal.dmg"
+          else file="JPOP.Corpus.Tool_${version}_macOS_universal.dmg"; fi
           stage="$RUNNER_TEMP/dmg"
           mkdir -p "$stage" release-assets
           cp -R "macos/build/JPOP Corpus.app" "$stage/"
+          lipo "$stage/JPOP Corpus.app/Contents/MacOS/JPCorpus" -verify_arch arm64 x86_64
+          codesign --verify --deep --strict "$stage/JPOP Corpus.app"
           ln -s /Applications "$stage/Applications"
           hdiutil create -volname "JPOP Corpus" -srcfolder "$stage" -ov -format UDZO "release-assets/$file"
           if [ "$CHANNEL" = debug ]; then

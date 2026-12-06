@@ -140,7 +140,6 @@ private struct UpdateDialogView: View {
                     UpdateDownloadProgress(fraction: app.updates.downloadFraction, installing: app.updates.installing)
                 }
                 HStack {
-                    Button("前往发布页") { Task { await openRelease(release.url, app: app) } }
                     Spacer()
                     if app.updates.offerSkip { Button("跳过这个版本") { Task { await app.updates.skip() } } }
                     Button("稍后") { app.updates.showDialog = false }.keyboardShortcut(.cancelAction)

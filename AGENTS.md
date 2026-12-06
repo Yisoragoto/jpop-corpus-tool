@@ -32,6 +32,11 @@
 - Run the repository's Clippy command with warnings denied before treating CI
   as green. New compiler/lint versions can reject previously accepted code.
   A source fix or a subset of passing tests does not prove the release gate.
+- An Intel Mac installed an arm64-only debug DMG and could not relaunch.
+  Test that both release tracks select only compatible assets, verify both
+  slices before publishing a universal DMG, and check the staged executable
+  before moving the installed app. Validate with `cargo test -p jp-update`
+  and with real arm64 and Intel DMGs against a disposable app copy.
 - macOS CI can succeed while the DMG is not published: the shared release
   workflow waits for Windows, and a Windows frontend failure can skip
   macos-publish. Verify the workflow, publish job AND remote asset buildId.

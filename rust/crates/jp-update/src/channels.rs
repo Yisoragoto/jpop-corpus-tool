@@ -4,7 +4,7 @@
 //! macOS 读 `latest-macos.json`（.dmg）。两边的构建编号是同一次 CI 算出来的同一个值。
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
-use super::{API_BASE, AssetView, Channel, DOWNLOAD_PREFIX, ReleaseView, UpdateStatus, is_newer, parse_release};
+use super::{API_BASE, AssetView, Channel, DOWNLOAD_PREFIX, ReleaseView, UpdateStatus, is_newer, parse_release_for};
 
 pub trait Transport { fn get(&self, url: &str) -> Result<Option<Vec<u8>>>; }
 pub struct OfficialTransport;
@@ -12,22 +12,38 @@ impl Transport for OfficialTransport { fn get(&self, url: &str) -> Result<Option
 
 /// 检查更新的是哪个客户端。决定 debug 读哪份清单、认哪种安装包文件名
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Platform { Windows, MacOS }
+pub enum Platform { Windows, MacOS, MacOSIntel }
 
 impl Platform {
     /// 编译成哪个平台就是哪个（jp-ffi 只在 macOS 客户端里用，Windows 客户端走 jp-app）
-    pub const CURRENT: Platform = if cfg!(target_os = "macos") { Platform::MacOS } else { Platform::Windows };
+    pub const CURRENT: Platform = if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        Platform::MacOSIntel
+    } else if cfg!(target_os = "macos") {
+        Platform::MacOS
+    } else {
+        Platform::Windows
+    };
+
+    pub(super) fn mac_architectures(self) -> &'static [&'static str] {
+        match self {
+            Platform::Windows => &[],
+            Platform::MacOS => &["universal", "arm64"],
+            Platform::MacOSIntel => &["universal", "x86_64"],
+        }
+    }
 
     fn debug_manifest(self) -> &'static str {
-        match self { Platform::Windows => "latest.json", Platform::MacOS => "latest-macos.json" }
+        match self { Platform::Windows => "latest.json", Platform::MacOS | Platform::MacOSIntel => "latest-macos.json" }
     }
 }
 
-/// debug 安装包的文件名里的版本号：Windows `JPOP.Corpus.Tool_<版本>-debug.exe`，
-/// macOS `JPOP.Corpus.Tool_<版本>-debug_macOS_arm64.dmg`。别的平台的包不认
+/// 按平台和架构识别 debug 安装包的文件名。
 pub fn debug_asset_version_for(name: &str, platform: Platform) -> Option<&str> {
-    let suffix = match platform { Platform::Windows => "-debug.exe", Platform::MacOS => "-debug_macOS_arm64.dmg" };
-    let version = name.strip_prefix("JPOP.Corpus.Tool_")?.strip_suffix(suffix)?;
+    if platform != Platform::Windows {
+        return platform.mac_architectures().iter()
+            .find_map(|arch| super::mac_asset_version(name, "-debug", arch));
+    }
+    let version = name.strip_prefix("JPOP.Corpus.Tool_")?.strip_suffix("-debug.exe")?;
     semver::Version::parse(version).ok()?;
     Some(version)
 }
@@ -57,7 +73,7 @@ fn debug(transport: &impl Transport, platform: Platform) -> Result<Option<Releas
     let prefix = format!("{DOWNLOAD_PREFIX}debug/");
     let name = platform.debug_manifest();
     let manifests: Vec<_> = assets.iter().filter(|a| a["name"] == name).collect();
-    if platform == Platform::MacOS && manifests.is_empty() {
+    if platform != Platform::Windows && manifests.is_empty() {
         anyhow::bail!("debug 发布里还没有 macOS 构建（main 合入新提交后会自动构建；Windows 包先发出，macOS 包随后挂上），稍后再检查");
     }
     ensure!(manifests.len() == 1, "debug 发布缺少唯一的 {name}，不能安装");
@@ -75,6 +91,12 @@ fn debug(transport: &impl Transport, platform: Platform) -> Result<Option<Releas
     ensure!(!manifest.build_id.is_empty() && manifest.build_id.len() <= 128 && manifest.build_id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')), "debug 构建编号无效，不能安装");
     ensure!(manifest.sha256.len() == 64 && manifest.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "debug 缺少有效的 SHA-256，不能安装");
     ensure!(manifest.size > 0, "debug 清单里的安装包大小无效");
+    if platform != Platform::Windows && debug_asset_version_for(&manifest.file, platform).is_none()
+        && [Platform::MacOS, Platform::MacOSIntel].into_iter()
+            .any(|mac| debug_asset_version_for(&manifest.file, mac).is_some())
+    {
+        anyhow::bail!("此版本没有适用于当前 Mac 架构的安装包");
+    }
     ensure!(debug_asset_version_for(&manifest.file, platform) == Some(manifest.version.as_str()), "debug 清单版本与安装包文件名不一致");
     // 安装包会下到缓存目录，文件名要过那道检查
     super::check_asset_name(&manifest.file)?;
@@ -93,10 +115,10 @@ fn debug(transport: &impl Transport, platform: Platform) -> Result<Option<Releas
     }))
 }
 
-fn stable(transport: &impl Transport) -> Result<Option<ReleaseView>> {
+fn stable(transport: &impl Transport, platform: Platform) -> Result<Option<ReleaseView>> {
     let Some(body) = transport.get(&format!("{API_BASE}/latest"))? else { return Ok(None) };
     let value = serde_json::from_slice(&body).context("正式版发布信息不是有效 JSON")?;
-    Ok(parse_release(&value).filter(|r| !r.prerelease && semver::Version::parse(&r.version).is_ok_and(|v| v.pre.is_empty())))
+    Ok(parse_release_for(&value, platform).filter(|r| !r.prerelease && semver::Version::parse(&r.version).is_ok_and(|v| v.pre.is_empty())))
 }
 
 pub fn check_with(current: &str, build_id: &str, channel: Channel, transport: &impl Transport) -> Result<UpdateStatus> {
@@ -106,17 +128,22 @@ pub fn check_with(current: &str, build_id: &str, channel: Channel, transport: &i
 /// 同 [`check_with`]，平台显式给出（测试两个平台的 debug 清单用）
 pub fn check_on(platform: Platform, current: &str, build_id: &str, channel: Channel, transport: &impl Transport) -> Result<UpdateStatus> {
     let (latest, effective) = match channel {
-        Channel::Stable => (stable(transport)?, Channel::Stable),
+        Channel::Stable => (stable(transport, platform)?, Channel::Stable),
         Channel::Debug => match debug(transport, platform)? {
             Some(release) => (Some(release), Channel::Debug),
-            None => (stable(transport)?, Channel::Stable),
+            None => (stable(transport, platform)?, Channel::Stable),
         },
     };
-    let update_available = latest.as_ref().is_some_and(|r| match effective {
+    let newer = latest.as_ref().is_some_and(|r| match effective {
         Channel::Stable => is_newer(current, &r.version),
         Channel::Debug => r.build_id.as_deref() != Some(build_id) && not_older(current, &r.version),
     });
-    let message = if effective == Channel::Stable && latest.as_ref().is_some_and(|r| is_newer(&r.version, current)) {
+    let missing_mac_installer = platform != Platform::Windows
+        && newer && latest.as_ref().is_some_and(|r| r.installer.is_none());
+    let update_available = newer && !missing_mac_installer;
+    let message = if missing_mac_installer {
+        "此版本没有适用于当前 Mac 架构的安装包".into()
+    } else if effective == Channel::Stable && latest.as_ref().is_some_and(|r| is_newer(&r.version, current)) {
         "当前是 debug 版，正式版还没有更新".into()
     } else { String::new() };
     Ok(UpdateStatus { current: current.into(), build_id: build_id.into(), channel: effective, skipped: false, message, latest, update_available })
@@ -165,7 +192,7 @@ mod tests {
     #[test]
     fn stable_uses_latest_and_semver_and_never_accepts_prereleases() {
         let url = "https://api.github.com/repos/Yisoragoto/jpop-corpus-tool/releases/latest";
-        let status = check_with("0.3.2", "old", Channel::Stable, &script(vec![(url,Some(stable_body()))])).unwrap();
+        let status = check_on(Platform::Windows, "0.3.2", "old", Channel::Stable, &script(vec![(url,Some(stable_body()))])).unwrap();
         assert!(status.update_available);
         for field in ["prerelease", "tag_name"] {
             let mut body = stable_body();
@@ -211,6 +238,43 @@ mod tests {
         // Windows 客户端在同一个发布里仍只看 latest.json 和 exe
         let w = check_on(Platform::Windows, "0.3.3", "old", Channel::Debug, &debug_script(debug_body_with_mac(), manifest("new"))).unwrap();
         assert_eq!(w.latest.unwrap().installer.unwrap().name, "JPOP.Corpus.Tool_0.3.3-debug.exe");
+    }
+
+    #[test]
+    fn intel_only_offers_compatible_mac_upgrades() {
+        let latest = "https://api.github.com/repos/Yisoragoto/jpop-corpus-tool/releases/latest";
+        let mut body = stable_body();
+        let arm = "JPOP.Corpus.Tool_0.3.3_macOS_arm64.dmg";
+        let universal = "JPOP.Corpus.Tool_0.3.3_macOS_universal.dmg";
+        let asset = |name| json!({"name": name, "browser_download_url": format!("{DOWNLOAD_PREFIX}v0.3.3/{name}")});
+        body["assets"] = json!([asset(arm)]);
+        let check = |platform, body| check_on(platform, "0.3.2", "old", Channel::Stable,
+            &script(vec![(latest, Some(body))])).unwrap();
+        let intel = check(Platform::MacOSIntel, body.clone());
+        assert!(!intel.update_available);
+        assert!(!intel.message.is_empty());
+        assert!(intel.latest.unwrap().installer.is_none());
+        assert_eq!(check(Platform::MacOS, body.clone()).latest.unwrap().installer.unwrap().name, arm);
+        body["assets"] = json!([asset(arm), asset(universal)]);
+        for platform in [Platform::MacOS, Platform::MacOSIntel] {
+            let status = check(platform, body.clone());
+            assert!(status.update_available);
+            assert_eq!(status.latest.unwrap().installer.unwrap().name, universal);
+        }
+
+        let intel = Platform::MacOSIntel;
+        assert!(check_on(intel, "0.3.3", "old", Channel::Debug,
+            &mac_script(debug_body_with_mac(), mac_manifest("new"))).is_err());
+        let universal_debug = "JPOP.Corpus.Tool_0.3.3-debug_macOS_universal.dmg";
+        let mut body = debug_body_with_mac();
+        let asset = &mut body["assets"][3];
+        asset["name"] = json!(universal_debug);
+        asset["browser_download_url"] = json!(format!("{DOWNLOAD_PREFIX}debug/{universal_debug}"));
+        let mut manifest = mac_manifest("new");
+        manifest["file"] = json!(universal_debug);
+        let status = check_on(intel, "0.3.3", "old", Channel::Debug, &mac_script(body, manifest)).unwrap();
+        assert!(status.update_available);
+        assert_eq!(status.latest.unwrap().installer.unwrap().name, universal_debug);
     }
 
     #[test]
