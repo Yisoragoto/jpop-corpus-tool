@@ -1,5 +1,5 @@
 /**
- * 统计页的词云：歌手照片重度虚化铺底，词浮在一块毛玻璃上。PyQt 版统计页「词云图」按钮的替代。
+ * 词浮在毛玻璃上，底层使用歌曲封面墙或虚化的歌手照片。
  *
  * 数据就是下面词频表那一份（同一组筛选：歌手、仅日文、词性），按词元合并后取前 120 个。
  * 每个词都能点：弹出语料库里出现它的歌（走检索页同一个 KWIC 接口），点歌直接跳到那一行。
@@ -34,6 +34,7 @@ import {
   type WordJump,
 } from "../wordCloud";
 import { Avatar } from "./Avatar";
+import { CloudCoverBackdrop } from "./CloudCoverBackdrop";
 import { WordWhere } from "./WordWhere";
 import { loadPerformers } from "./PerformerPicker";
 import { tr } from "../i18n";
@@ -54,6 +55,7 @@ interface Props {
   rows: FrequencyRow[] | null;
   /** 筛选的演唱者，空 = 全部 */
   performerIds: number[];
+  coverPaths: string[];
   /** 发行年份范围（含两端），点词查歌时也按它筛。null = 不限 */
   years: { from: number | null; to: number | null };
   loading: boolean;
@@ -247,6 +249,7 @@ export type { WordJump };
 export function WordCloud({
   rows,
   performerIds,
+  coverPaths,
   years,
   loading,
   toolbar,
@@ -277,7 +280,14 @@ export function WordCloud({
   const tipRef = useRef<HTMLDivElement>(null);
   const motion = useMemo(() => new CloudMotion(), []);
   const shrinkRef = useRef(1);
-  const reduceMotion = useMemo(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
+  const [reduceMotion, setReduceMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReduceMotion(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -537,6 +547,7 @@ export function WordCloud({
           />
         ))}
       </div>
+      {settings.coverWall && <CloudCoverBackdrop paths={coverPaths} paused={covered || reduceMotion} />}
       <div className="wc-dim" aria-hidden="true" />
 
       <div className="wc-head">

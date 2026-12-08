@@ -6,8 +6,8 @@ import { tr } from "../i18n";
 
 const ROWS = 7;
 const TILES_PER_ROW = 10;
-const MIN_COVERS = 6;
-const MAX_COVERS = 24;
+export const MIN_COVER_WALL_IMAGES = 6;
+export const COVER_WALL_BATCH_SIZE = 24;
 const FIRST_PAINT_COVERS = 8;
 const CACHE_KEY = "jp.startup.covers.v1";
 
@@ -22,7 +22,7 @@ function readCoverCache(): CoverCache | null {
     if (typeof cache?.libraryPath !== "string" || !Array.isArray(cache.paths)) return null;
     return {
       libraryPath: cache.libraryPath,
-      paths: cache.paths.filter((path: unknown) => typeof path === "string" && path.length > 0).slice(0, MAX_COVERS),
+      paths: cache.paths.filter((path: unknown) => typeof path === "string" && path.length > 0).slice(0, COVER_WALL_BATCH_SIZE),
     };
   } catch {
     return null;
@@ -45,7 +45,7 @@ export function useCoverWall(tracks: Track[] | null, libraryPath: string, enable
     const savedPaths = cached && (!libraryPath || cached.libraryPath === libraryPath) ? cached.paths : null;
     if (tracks === null) return savedPaths;
     const all = [...new Set(tracks.map(({ coverPath }) => coverPath).filter(Boolean))];
-    const count = Math.min(MAX_COVERS, all.length);
+    const count = Math.min(COVER_WALL_BATCH_SIZE, all.length);
     const selected = Array.from({ length: count }, (_, index) => all[Math.floor(index * all.length / count)]!);
     return savedPaths && savedPaths.length === count && selected.every((path, i) => path === savedPaths[i])
       ? savedPaths
@@ -62,7 +62,7 @@ export function useCoverWall(tracks: Track[] | null, libraryPath: string, enable
   }, [tracks, libraryPath, paths]);
 
   const imageLibrary = libraryPath || cached?.libraryPath || "";
-  const hasEnoughPaths = paths !== null && paths.length >= MIN_COVERS;
+  const hasEnoughPaths = paths !== null && paths.length >= MIN_COVER_WALL_IMAGES;
   useEffect(() => {
     if (paths === null || !hasEnoughPaths) {
       setDecoded(null);
@@ -84,13 +84,13 @@ export function useCoverWall(tracks: Track[] | null, libraryPath: string, enable
     };
     const timeout = window.setTimeout(() => {
       allowPartial = true;
-      if (!published && loaded.size >= MIN_COVERS) publish();
+      if (!published && loaded.size >= MIN_COVER_WALL_IMAGES) publish();
     }, 900);
     for (const image of images) {
       void image.decode().then(() => loaded.add(image), () => undefined).finally(() => {
         pending -= 1;
         // Publish the first usable batch, then fill in the remaining covers in order.
-        const enough = loaded.size >= (allowPartial ? MIN_COVERS : FIRST_PAINT_COVERS);
+        const enough = loaded.size >= (allowPartial ? MIN_COVER_WALL_IMAGES : FIRST_PAINT_COVERS);
         if (active && (pending === 0 || (!published && enough))) publish();
       });
     }
@@ -100,17 +100,18 @@ export function useCoverWall(tracks: Track[] | null, libraryPath: string, enable
     };
   }, [paths, hasEnoughPaths, imageLibrary]);
 
-  const usableImages = hasEnoughPaths && decoded?.libraryPath === imageLibrary && decoded.images.length >= MIN_COVERS;
+  const usableImages = hasEnoughPaths && decoded?.libraryPath === imageLibrary && decoded.images.length >= MIN_COVER_WALL_IMAGES;
   return {
     images: usableImages ? decoded.images : NO_IMAGES,
     prepared: !enabled || (tracks !== null && (!hasEnoughPaths || decoded?.paths === paths)),
   };
 }
 
-export function StartupBackdrop({ images, opening, visible }: {
+export function CoverWall({ images, opening = false, visible = true, className = "" }: {
   images: HTMLImageElement[];
-  opening: boolean;
-  visible: boolean;
+  opening?: boolean;
+  visible?: boolean;
+  className?: string;
 }) {
   const rows = useMemo(() => {
     if (images.length === 0) return [];
@@ -124,7 +125,7 @@ export function StartupBackdrop({ images, opening, visible }: {
   if (rows.length === 0 && !opening) return null;
 
   return (
-    <div className={`cover-wall${opening ? " cover-wall-opening" : ""}${visible ? "" : " cover-wall-inactive"}`} aria-hidden="true">
+    <div className={`cover-wall ${className}${opening ? " cover-wall-opening" : ""}${visible ? "" : " cover-wall-inactive"}`} aria-hidden="true">
       {rows.length > 0 && (
         <div className="cover-wall-grid">
           {rows.map((covers, row) => (

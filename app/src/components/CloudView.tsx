@@ -11,9 +11,9 @@ import { Icon } from "./Icon";
  * 词性默认只看名词：助词、助动词数量最多，全放进来云里就只剩「の・に・て」。
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { api, POS_LABELS, type FrequencyRow } from "../api";
+import { api, POS_LABELS, type FrequencyRow, type Track } from "../api";
 import { messageOf } from "../errors";
 import { pickFontFiles, useFontOptions, useLyricFontFiles } from "../fonts";
 import { updateSettings, useAppSettings } from "../settings";
@@ -28,6 +28,7 @@ export const CLOUD_POS = ["NOUN", "PROPN", "VERB", "ADJ", "ADV"] as const;
 const COUNTS = [60, 120, 200] as const;
 /** 每种词性取多少行再合并。云里最多两百来个词，取四百够了 */
 const PER_POS = 400;
+const NO_COVERS: string[] = [];
 
 interface Memory {
   performerIds: number[];
@@ -57,6 +58,7 @@ interface Props {
   onPlayLine: (songId: string, utteranceId: number, timeSec: number | null, fullscreen: boolean) => void;
   /** 上面盖着全屏歌词 */
   covered: boolean;
+  libraryVersion: number;
   /** 一首歌的封面路径（列表里显示） */
   coverOf: (songId: string) => string;
   onSearchWord: (lemma: string, jump: WordJump) => void;
@@ -64,7 +66,7 @@ interface Props {
   onError: (message: string) => void;
 }
 
-export function CloudView({ playing, nowLine, onPlayLine, covered, coverOf, onSearchWord, onShowExamples, onError }: Props) {
+export function CloudView({ playing, nowLine, onPlayLine, covered, libraryVersion, coverOf, onSearchWord, onShowExamples, onError }: Props) {
   const settings = useAppSettings();
   const [performerIds, setPerformerIds] = useState(memory.performerIds);
   const [pos, setPos] = useState(memory.pos);
@@ -75,22 +77,39 @@ export function CloudView({ playing, nowLine, onPlayLine, covered, coverOf, onSe
   const [present, setPresent] = useState(memory.present);
   const [yearFrom, setYearFrom] = useState(memory.yearFrom);
   const [yearTo, setYearTo] = useState(memory.yearTo);
-  /** 曲库里有哪些年份（下拉的选项） */
-  const [years, setYears] = useState<number[]>([]);
+  const [tracks, setTracks] = useState<Track[]>([]);
+  const [performerCovers, setPerformerCovers] = useState<{ selection: number[]; paths: string[] } | null>(null);
   useEffect(() => {
     let alive = true;
     api
-      .listTracks()
-      .then((tracks) => {
-        const ys = new Set<number>();
-        for (const t of tracks) if (/^\d{4}/.test(t.year)) ys.add(Number(t.year.slice(0, 4)));
-        if (alive) setYears([...ys].sort((a, b) => a - b));
-      })
+      .listTracks(-1)
+      .then((all) => { if (alive) setTracks(all); })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, []);
+  }, [libraryVersion]);
+  const years = useMemo(() => {
+    const options = new Set<number>();
+    for (const track of tracks) if (/^\d{4}/.test(track.year)) options.add(Number(track.year.slice(0, 4)));
+    return [...options].sort((a, b) => a - b);
+  }, [tracks]);
+  const allCovers = useMemo(() => [...new Set(tracks.map(({ coverPath }) => coverPath).filter(Boolean))], [tracks]);
+
+  useEffect(() => {
+    if (!settings.coverWall || performerIds.length === 0) return;
+    let alive = true;
+    const requests = performerIds.map((id) => api.personWorks(id)
+      .then((works) => works.filter((work) => work.performerIds.includes(id)).map(({ coverPath }) => coverPath)));
+    void Promise.allSettled(requests).then((results) => {
+      if (!alive) return;
+      const paths = results.flatMap((result) => result.status === "fulfilled" ? result.value : []);
+      setPerformerCovers({ selection: performerIds, paths: [...new Set(paths.filter(Boolean))] });
+    });
+    return () => { alive = false; };
+  }, [settings.coverWall, performerIds, libraryVersion]);
+  const coverPaths = performerIds.length === 0 ? allCovers
+    : performerCovers?.selection === performerIds ? performerCovers.paths : NO_COVERS;
   const request = useRef(0);
   const scope = useActiveScope();
 
@@ -277,6 +296,7 @@ export function CloudView({ playing, nowLine, onPlayLine, covered, coverOf, onSe
       <WordCloud
         rows={rows}
         performerIds={performerIds}
+        coverPaths={coverPaths}
         years={{ from: yearFrom, to: yearTo }}
         loading={loading}
         toolbar={toolbar}

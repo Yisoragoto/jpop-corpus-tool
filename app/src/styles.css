@@ -452,9 +452,9 @@ code { background: var(--code-fill); padding: 1px 5px; border-radius: 4px; font-
 .cover-wall-row {
   display: flex;
   width: max-content;
-  animation: cover-wall-flow 135s -22s linear infinite;
+  animation: cover-wall-flow var(--cover-wall-duration, 135s) -22s linear infinite;
 }
-.cover-wall-row:nth-child(even) { animation: cover-wall-flow 150s -75s linear infinite reverse; }
+.cover-wall-row:nth-child(even) { animation: cover-wall-flow var(--cover-wall-reverse-duration, 150s) -75s linear infinite reverse; }
 .cover-wall-row:nth-child(3n) { animation-delay: -48s; }
 .cover-wall-inactive { visibility: hidden; }
 .cover-wall-inactive .cover-wall-row { animation-play-state: paused; }
@@ -2356,6 +2356,19 @@ button.chip:not(:disabled):hover { color: var(--fg); background: var(--btn-fill-
 .wc-bg-plain { position: absolute; inset: 0; background:
   radial-gradient(40% 50% at 30% 40%, var(--scene-4cc2ff-a45), transparent 70%),
   radial-gradient(40% 50% at 70% 60%, var(--scene-a06eff-a40), transparent 70%), var(--scene-15151c); filter: blur(30px); }
+.wc-stage > .wc-cover-wall {
+  position: absolute;
+  z-index: -2;
+  --cover-wall-duration: 180s;
+  --cover-wall-reverse-duration: 195s;
+  animation: wc-cover-wall-in .55s var(--ease-out) both;
+}
+@keyframes wc-cover-wall-in { from { opacity: 0; } }
+.wc-cover-wall::after {
+  background: radial-gradient(ellipse at center, var(--scene-08080b-a70) 12%, var(--scene-08080b-a34) 84%);
+}
+.wc-cover-wall .cover-wall-tile img { filter: blur(4px); transform: scale(1.07); }
+.wc-cover-wall-paused .cover-wall-row { animation-play-state: paused; }
 .wc-dim { position: absolute; inset: 0; z-index: -1; pointer-events: none;
   background: radial-gradient(120% 90% at 50% 30%, var(--scene-0a0a10-a15), var(--scene-0a0a10-a65)); }
 
@@ -2510,7 +2523,7 @@ button.chip:not(:disabled):hover { color: var(--fg); background: var(--btn-fill-
 
 @media (prefers-reduced-motion: reduce) {
   .tl-cover-btn, .vtree-alb, .htree-node, .htree-song, .vtree-part::before, .ht-trunk { animation: none !important; }
-  .wc-inner, .wc-panel, .wc-song, .wc-ripple, .wc-caption, .wc-caption p { animation: none !important; }
+  .wc-cover-wall, .wc-inner, .wc-panel, .wc-song, .wc-ripple, .wc-caption, .wc-caption p { animation: none !important; }
 }
 
 /* ── 资料库（曲库 + 人物合并）──────────────────────────

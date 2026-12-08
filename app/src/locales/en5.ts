@@ -267,7 +267,7 @@ export const en5: Record<string, string> = {
   "{fallbackFamily}（本机没有）": "{fallbackFamily} (not installed)",
   "设置分类": "Settings sections",
   "流动封面背景": "Scrolling cover background",
-  "在开屏和首页显示流动的歌曲封面": "Show scrolling song covers on the splash screen and home page",
+  "在开屏、首页和词云显示流动的歌曲封面": "Show scrolling song covers on the splash screen, home page, and word cloud",
   "全屏与播放": "Full screen & playback",
   "全屏歌词的背景用封面虚化": "Blurred cover behind full-screen lyrics",
   "全屏背景用封面虚化": "Blurred cover background",

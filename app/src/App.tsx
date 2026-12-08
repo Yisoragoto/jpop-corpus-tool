@@ -33,7 +33,7 @@ import { useAppSettings } from "./settings";
 import { Stat } from "./components/Stat";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { HomePage, useHomeData } from "./pages/HomePage";
-import { StartupBackdrop, StartupSplash, useCoverWall } from "./components/StartupBackdrop";
+import { CoverWall, StartupSplash, useCoverWall } from "./components/StartupBackdrop";
 import { currentIgnores, newItems } from "./newSongs";
 import { AnkiPage } from "./pages/AnkiPage";
 import { DictionaryPage } from "./pages/DictionaryPage";
@@ -774,7 +774,7 @@ export default function App() {
   );
   return (
     <>
-      <StartupBackdrop images={wall.images} opening={splash} visible={route === "home" || !ready} />
+      <CoverWall images={wall.images} opening={splash} visible={route === "home" || !ready} />
       {shell}
       {(route === "home" || !ready) && <StartupSplash fading={!splash} />}
     </>

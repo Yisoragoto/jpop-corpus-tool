@@ -15,7 +15,7 @@ import { PITCH_CACHE_LIMIT_RANGE } from "./pitchCache";
 export interface AppSettings {
   /** 外观：跟随系统 / 浅色 / 深色。窗口本身（亚克力、标题栏）也跟着切，见 `theme.ts` */
   theme: "system" | "light" | "dark";
-  /** 开屏和首页的流动封面背景 */
+  /** 开屏、首页和词云的流动封面背景 */
   coverWall: boolean;
   /** 全屏歌词的背景：封面虚化铺满，而不是从封面取一个纯色 */
   stageCoverBlur: boolean;

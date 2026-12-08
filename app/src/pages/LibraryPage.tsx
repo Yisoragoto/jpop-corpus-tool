@@ -1121,6 +1121,7 @@ export function LibraryPage({
             onPlayLine={playLine}
             coverOf={coverOf}
             covered={stageOpen}
+            libraryVersion={libraryVersion}
             onSearchWord={onSearchWord}
             onShowExamples={(lemma, jump) => {
               go({ kind: "song" });

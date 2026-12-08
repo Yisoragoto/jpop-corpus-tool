@@ -211,7 +211,7 @@ export function SettingsPage({ health, onError, onChanged }: Props) {
               <SettingCard
                 icon={Icons.cover}
                 title={tr("流动封面背景")}
-                description={tr("在开屏和首页显示流动的歌曲封面")}
+                description={tr("在开屏、首页和词云显示流动的歌曲封面")}
               >
                 <Switch
                   checked={settings.coverWall}
