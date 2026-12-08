@@ -430,6 +430,105 @@ code { background: var(--code-fill); padding: 1px 5px; border-radius: 4px; font-
   height: 100vh;
   background: var(--app-tint);
 }
+
+.cover-wall {
+  --tile-size: max(96px, 12vw, 21vh);
+  --tile-gap: 9px;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.cover-wall-grid {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tile-gap);
+  width: calc(10 * (var(--tile-size) + var(--tile-gap)));
+  transform: translate(-50%, -50%) rotate(-12deg);
+}
+.cover-wall-row {
+  display: flex;
+  width: max-content;
+  animation: cover-wall-flow 135s -22s linear infinite;
+}
+.cover-wall-row:nth-child(even) { animation: cover-wall-flow 150s -75s linear infinite reverse; }
+.cover-wall-row:nth-child(3n) { animation-delay: -48s; }
+.cover-wall-inactive { visibility: hidden; }
+.cover-wall-inactive .cover-wall-row { animation-play-state: paused; }
+.cover-wall-strip {
+  display: flex;
+  gap: var(--tile-gap);
+  padding-right: var(--tile-gap);
+}
+.cover-wall-tile {
+  width: var(--tile-size);
+  height: var(--tile-size);
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--scene-1a1a20);
+}
+.cover-wall-tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(1.5px);
+  transform: scale(1.03);
+}
+.cover-wall-tile img[hidden] { display: none; }
+@keyframes cover-wall-flow {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.cover-wall::before,
+.cover-wall::after { content: ""; position: absolute; inset: 0; }
+.cover-wall::before { background: var(--scene-0a0a0d); }
+.cover-wall::after {
+  background: color-mix(in srgb, var(--app-tint) 85%, transparent);
+  transition: background-color 590ms var(--ease-out);
+}
+.cover-wall-opening::after { background: var(--scene-08080b-a52); }
+.app[data-route="home"] { position: relative; transition: opacity 460ms var(--ease-out); }
+.cover-wall + .app[data-route="home"] { background: transparent; }
+.app[inert] { opacity: 0; }
+.startup-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 250;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--scene-fff);
+  background: radial-gradient(ellipse at center, var(--scene-08080b-a52), transparent 72%);
+  transition: opacity 460ms var(--ease-out), visibility 460ms;
+}
+.startup-splash-fading { opacity: 0; visibility: hidden; }
+.startup-mark {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 20px 24px;
+  border: 1px solid var(--scene-white-a16);
+  border-radius: 16px;
+  background: var(--scene-08080b-a70);
+  backdrop-filter: blur(14px);
+  animation: startup-mark-in 420ms var(--ease-out) both;
+}
+.startup-mark > svg { width: 42px; height: 42px; }
+.startup-mark strong { font: 600 32px/1.15 var(--font-display); }
+.startup-status { margin-top: 6px; color: var(--scene-white-a78); }
+@keyframes startup-mark-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cover-wall-row, .cover-wall-row:nth-child(even), .startup-mark { animation: none; }
+  .cover-wall::after, .startup-splash, .app[data-route="home"] { transition: none; }
+}
+
 .sidebar {
   grid-row: 1; grid-column: 1;
   width: 208px; display: flex; flex-direction: column; min-height: 0;
@@ -3046,6 +3145,8 @@ body.col-resizing .columns.library-page { transition: none; }
 
 /* 换页：新的一页淡入并从下面浮上来一点 */
 .body > * { flex: 1; min-height: 0; animation: fade-in var(--motion-normal) var(--ease-out) backwards; }
+.body > .home { animation: none; }
+.home[hidden] { display: none; }
 /* 页内的卡片一块块跟着进来 */
 .page > * { animation: none; }
 @keyframes rise-in { from { opacity: 0; transform: translateY(14px); } }
@@ -4025,7 +4126,7 @@ input[type="checkbox"]:disabled::before { background: var(--accent-ink-disabled)
 
 .page:not(.kwic-page):not(.settings-page) { padding-inline: max(var(--page-gutter), calc((100% - 1600px) / 2)); }
 
-.main:has(.body > .page:not(.kwic-page)) > .cmdbar { padding-inline: max(var(--page-gutter), calc((100% - 1600px) / 2)); }
+.main:has(.body > .page:not(.kwic-page, [hidden])) > .cmdbar { padding-inline: max(var(--page-gutter), calc((100% - 1600px) / 2)); }
 
 /* Narrow settings cards wrap their controls without compressing their labels. */
 @media (max-width: 720px) {

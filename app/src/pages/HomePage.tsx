@@ -38,49 +38,65 @@ import { CommandButton } from "../components/CommandButton";
 interface Props {
   actions: LibraryActions;
   onNavigate: (route: "library" | "kwic" | "analytics") => void;
-  onError: (message: string) => void;
   /** 选中一条搜索结果。和 Ctrl K 面板走同一个落点映射（在 App 里） */
   onPickHit: (hit: QuickHit) => void | Promise<void>;
-  /** 播放状态变了就刷新——听完一首之后「继续听」「今日」应当立刻反映 */
-  playbackSongId: string;
-  /** 库里的歌变了就加一（启动横幅上直接导入新歌时，人还停在这一页） */
-  libraryVersion: number;
+  active: boolean;
+  data: ReturnType<typeof useHomeData>;
   /** 曲库是空的时候才给：「继续听」那一块换成「添加音乐」 */
   onAddMusic?: (() => void) | undefined;
 }
 
-export function HomePage({ actions, onNavigate, onError, onPickHit, playbackSongId, libraryVersion, onAddMusic }: Props) {
+export function useHomeData(active: boolean, ready: boolean, playbackSongId: string, libraryVersion: number, onError: (message: string) => void) {
   const [home, setHome] = useState<HomeSummary | null>(null);
   /** 今天制了几张卡。没装 Anki 是 null，那一句就不显示 */
   const [cardsToday, setCardsToday] = useState<number | null>(null);
   /** 首次读取失败：页面上直接说，不再停在「加载中」 */
   const [loadError, setLoadError] = useState<string | null>(null);
+  const pending = useRef<{ playbackSongId: string; libraryVersion: number } | null>(null);
 
   const load = useCallback(() => {
+    if (pending.current?.playbackSongId === playbackSongId && pending.current.libraryVersion === libraryVersion) return;
+    const request = { playbackSongId, libraryVersion };
+    pending.current = request;
     api
       .homeSummary()
       .then((summary) => {
+        if (pending.current !== request) return;
         setHome(summary);
         setLoadError(null);
       })
       .catch((e) => {
+        if (pending.current !== request) return;
         const message = String(e?.message ?? e);
         setLoadError(message);
         onError(message);
+      })
+      .finally(() => {
+        if (pending.current === request) pending.current = null;
       });
+  }, [onError, playbackSongId, libraryVersion]);
+
+  useEffect(() => {
+    if (active) load();
+  }, [active, load]);
+
+  const hasSummary = home !== null;
+  useEffect(() => {
+    if (!ready || !active || !hasSummary) return;
+    let live = true;
     // 读 Anki 要复制一份 collection，慢的时候别拖着首页；读不到就当没有
     api
       .ankiNotesToday()
-      .then(setCardsToday)
-      .catch(() => setCardsToday(null));
-  }, [onError]);
+      .then((count) => { if (live) setCardsToday(count); })
+      .catch(() => { if (live) setCardsToday(null); });
+    return () => { live = false; };
+  }, [ready, active, hasSummary]);
 
-  useEffect(load, [load, libraryVersion]);
-  // 换歌时重新拉一次：上一首的收听记录这时候刚落库
-  useEffect(() => {
-    if (playbackSongId) load();
-  }, [playbackSongId, load]);
+  return { home, cardsToday, loadError, load };
+}
 
+export function HomePage({ actions, onNavigate, onPickHit, active, data, onAddMusic }: Props) {
+  const { home, cardsToday, loadError, load } = data;
   const open = useCallback(
     async (songId: string) => {
       onNavigate("library");
@@ -97,12 +113,15 @@ export function HomePage({ actions, onNavigate, onError, onPickHit, playbackSong
     [actions],
   );
 
-  if (!home && loadError !== null) return <LoadError message={loadError} onRetry={load} />;
-  if (!home) return <div className="page muted pad" role="status">{tr("加载中…")}</div>;
+  if (!home) {
+    if (!active) return null;
+    if (loadError !== null) return <LoadError message={loadError} onRetry={load} />;
+    return <div className="page muted pad" role="status">{tr("加载中…")}</div>;
+  }
 
   return (
-    <div className="page home">
-      <HomeSearch onPickHit={onPickHit} />
+    <div className="page home" hidden={!active}>
+      {active && <HomeSearch onPickHit={onPickHit} />}
 
       <div className="home-grid">
         <section className="home-panel home-main">

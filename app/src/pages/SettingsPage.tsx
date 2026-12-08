@@ -208,6 +208,17 @@ export function SettingsPage({ health, onError, onChanged }: Props) {
                   { value: "dark", label: tr("深色") },
                 ]} onChange={(theme) => updateSettings({ theme })} />
               </SettingCard>
+              <SettingCard
+                icon={Icons.cover}
+                title={tr("流动封面背景")}
+                description={tr("在开屏和首页显示流动的歌曲封面")}
+              >
+                <Switch
+                  checked={settings.coverWall}
+                  onChange={(coverWall) => updateSettings({ coverWall })}
+                  label={tr("流动封面背景")}
+                />
+              </SettingCard>
             </Group>
           )}
           {section === "appearance" && (

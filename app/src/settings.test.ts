@@ -35,6 +35,11 @@ describe("应用设置", () => {
     // NaN / 字符串这类退回默认值
     expect(parseSettings(JSON.stringify({ stageBlurRadius: "64" })).stageBlurRadius).toBe(DEFAULT_SETTINGS.stageBlurRadius);
   });
+  it("流动封面默认开启，记住关闭状态", () => {
+    expect(parseSettings("{}").coverWall).toBe(true);
+    expect(parseSettings('{"coverWall":"false"}').coverWall).toBe(true);
+    expect(parseSettings('{"coverWall":false}').coverWall).toBe(false);
+  });
   it("每日收听目标夹在可调范围里", () => {
     const [low, high] = DAILY_GOAL_LIMITS;
     expect(parseSettings(JSON.stringify({ dailyGoalMinutes: 0 })).dailyGoalMinutes).toBe(low);

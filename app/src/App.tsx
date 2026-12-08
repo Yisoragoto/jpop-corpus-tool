@@ -32,7 +32,8 @@ import { useTheme, useUiScale } from "./theme";
 import { useAppSettings } from "./settings";
 import { Stat } from "./components/Stat";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
-import { HomePage } from "./pages/HomePage";
+import { HomePage, useHomeData } from "./pages/HomePage";
+import { StartupBackdrop, StartupSplash, useCoverWall } from "./components/StartupBackdrop";
 import { currentIgnores, newItems } from "./newSongs";
 import { AnkiPage } from "./pages/AnkiPage";
 import { DictionaryPage } from "./pages/DictionaryPage";
@@ -103,6 +104,8 @@ export default function App() {
   const [health, setHealth] = useState<HealthReport | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [route, setRoute] = useState<Route>("home");
+  const [splash, setSplash] = useState(true);
+  const [tracksLoaded, setTracksLoaded] = useState(false);
   // 导航栏展开 / 收起（照 WinUI 的 NavigationView）。窄屏和想多留内容宽度时收起
   // 窗口窄于 1100px 时导航自动收成图标，放宽了再展开；中间用户手动开合的照旧
   const [navOpen, setNavOpen] = useState(() => !window.matchMedia(NARROW_WINDOW).matches);
@@ -182,6 +185,16 @@ export default function App() {
   // 导不导由人决定。放在这里而不是曲库里：用户往文件夹里丢了歌，不该还得记着去点一下。
   const [newAudio, setNewAudio] = useState<NewAudio | null>(null);
   const ready = status.kind === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setSplash(false);
+      return;
+    }
+    // A missing or very slow image must never block the application.
+    const timer = window.setTimeout(() => setSplash(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
   useEffect(() => {
     if (!ready || !settings.autoCheckNewSongs) return;
     let alive = true;
@@ -293,25 +306,32 @@ export default function App() {
   const captionLine = captionActive ? library.lyrics[captionIndex] : undefined;
 
 
+  const initialRequests = useRef<{
+    tracks: Promise<Track[]>;
+    health: Promise<HealthReport>;
+    overview: Promise<Overview>;
+  } | null>(null);
   useEffect(() => {
-    (async () => {
-      try {
-        const [h, o, t] = await Promise.all([
-          api.health(),
-          api.overview(),
-          api.listTracks(1000),
-        ]);
-        setHealth(h);
-        setOverview(o);
-        actions.setTracks(t);
-        setStatus({ kind: "ready" });
-      } catch (err) {
-        setStatus({
-          kind: "error",
-          message: err instanceof Error ? err.message : String(err),
-        });
-      }
-    })();
+    let live = true;
+    const start = (initialRequests.current ??= {
+      tracks: api.listTracks(1000),
+      health: api.health(),
+      overview: api.overview(),
+    });
+    void start.tracks.then((tracks) => {
+      if (!live) return;
+      actions.setTracks(tracks);
+      setTracksLoaded(true);
+    }, () => undefined);
+    void start.health.then((report) => { if (live) setHealth(report); }, () => undefined);
+    void Promise.all([start.tracks, start.health, start.overview]).then(([, , overview]) => {
+      if (!live) return;
+      setOverview(overview);
+      setStatus({ kind: "ready" });
+    }, (err: unknown) => {
+      if (live) setStatus({ kind: "error", message: err instanceof Error ? err.message : String(err) });
+    });
+    return () => { live = false; };
     // actions.setTracks 是 useState 的 setter，引用稳定；只需要跑一次
   }, [actions.setTracks]);
 
@@ -355,6 +375,13 @@ export default function App() {
   const [examplesWanted, setExamplesWanted] = useState<{ lemma: string; jump: WordJump } | null>(null);
   const consumeExamples = useCallback(() => setExamplesWanted(null), []);
   const tracks = library.tracks;
+  const wall = useCoverWall(tracksLoaded ? tracks : null, health?.dbPath ?? "", settings.coverWall);
+  const hasCovers = wall.images.length > 0;
+  useEffect(() => {
+    if (!splash || !ready || !wall.prepared) return;
+    const timer = window.setTimeout(() => setSplash(false), hasCovers ? 420 : 0);
+    return () => window.clearTimeout(timer);
+  }, [splash, ready, wall.prepared, hasCovers]);
   const coverOf = useCallback((songId: string) => tracks.find((t) => t.id === songId)?.coverPath ?? "", [tracks]);
   const playingNow = playback.songId !== null ? { songId: playback.songId, utteranceId: captionLine?.utteranceId ?? -1 } : null;
   const playingKey = playingNow ? `${playingNow.songId}|${playingNow.utteranceId}` : "";
@@ -390,6 +417,7 @@ export default function App() {
   // 版本号是给「自己拉数据、而且导入时可能正开着」的页面看的：以前导入只发生在导入页，
   // 别的页面切过去时自然会重新拉；现在启动横幅上就能导，人多半还停在首页。
   const [libraryVersion, setLibraryVersion] = useState(0);
+  const homeData = useHomeData(route === "home", ready, playback.songId, libraryVersion, onError);
   const onImported = useCallback(() => {
     api
       .listTracks()
@@ -498,9 +526,6 @@ export default function App() {
     [playback.playState, playback.loopRegion, audioReady, refreshOverview, openTool],
   );
 
-  if (status.kind === "loading") {
-    return <div className="center muted">{tr("正在打开语料库…")}</div>;
-  }
   if (status.kind === "error") {
     return (
       <div className="center">
@@ -511,8 +536,9 @@ export default function App() {
 
   const current = [...ROUTES, SETTINGS_ROUTE].find((r) => r.key === route) ?? { key: route, label: "", hint: "" };
 
-  return (
-    <div className={`app ${dropping ? "dropping" : ""}`} data-route={route} data-track-count={overview?.tracks ?? 0} data-library-path={health?.dbPath ?? ""}>
+  const startupVisible = splash && route === "home";
+  const shell = ready && (
+    <div className={`app ${dropping ? "dropping" : ""}`} data-route={route} data-track-count={overview?.tracks ?? 0} data-library-path={health?.dbPath ?? ""} inert={startupVisible}>
       <aside className={`sidebar ${navOpen ? "" : "collapsed"}`}>
         <div className="sidebar-head">
           <button
@@ -624,17 +650,14 @@ export default function App() {
           <div className="banner error" role="alert"><Icon name="info" /><span>{notice}</span><button className="icon-btn banner-close" onClick={() => setNotice(null)} aria-label={tr("关闭")}><Icon name="close" /></button></div>
         )}
         <div className="body">
-        {route === "home" && (
-          <HomePage
-            actions={actions}
-            onNavigate={setRoute}
-            onError={onError}
-            onPickHit={onPickHit}
-            playbackSongId={playback.songId}
-            libraryVersion={libraryVersion}
-            onAddMusic={overview && overview.tracks === 0 ? () => openTool({ kind: "add", nonce: Date.now() }) : undefined}
-          />
-        )}
+        <HomePage
+          actions={actions}
+          onNavigate={setRoute}
+          onPickHit={onPickHit}
+          active={route === "home"}
+          data={homeData}
+          onAddMusic={overview && overview.tracks === 0 ? () => openTool({ kind: "add", nonce: Date.now() }) : undefined}
+        />
         {route === "kwic" && (
           <KwicPage
             actions={actions}
@@ -748,6 +771,13 @@ export default function App() {
         onError={onError}
       />
     </div>
+  );
+  return (
+    <>
+      <StartupBackdrop images={wall.images} opening={splash} visible={route === "home" || !ready} />
+      {shell}
+      {(route === "home" || !ready) && <StartupSplash fading={!splash} />}
+    </>
   );
 }
 

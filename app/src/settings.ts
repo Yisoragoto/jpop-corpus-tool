@@ -15,6 +15,8 @@ import { PITCH_CACHE_LIMIT_RANGE } from "./pitchCache";
 export interface AppSettings {
   /** 外观：跟随系统 / 浅色 / 深色。窗口本身（亚克力、标题栏）也跟着切，见 `theme.ts` */
   theme: "system" | "light" | "dark";
+  /** 开屏和首页的流动封面背景 */
+  coverWall: boolean;
   /** 全屏歌词的背景：封面虚化铺满，而不是从封面取一个纯色 */
   stageCoverBlur: boolean;
   /** 虚化强度，px */
@@ -58,6 +60,7 @@ export const UI_SCALE_STEP = 10;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "system",
+  coverWall: true,
   stageCoverBlur: true,
   stageBlurRadius: 64,
   spectrum: true,
@@ -91,6 +94,7 @@ export function parseSettings(raw: string | null): AppSettings {
     const d = DEFAULT_SETTINGS;
     return {
       theme: parsed.theme === "light" || parsed.theme === "dark" ? parsed.theme : d.theme,
+      coverWall: typeof parsed.coverWall === "boolean" ? parsed.coverWall : d.coverWall,
       stageCoverBlur: typeof parsed.stageCoverBlur === "boolean" ? parsed.stageCoverBlur : d.stageCoverBlur,
       stageBlurRadius: clamp(parsed.stageBlurRadius, STAGE_BLUR_LIMITS, d.stageBlurRadius),
       spectrum: typeof parsed.spectrum === "boolean" ? parsed.spectrum : d.spectrum,
