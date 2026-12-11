@@ -113,7 +113,7 @@ struct LyricsManagementView: View {
             }
             Button("放弃并关闭", role: .destructive) { dismiss() }
         } message: { Text("库内已保存的版本不受影响。") }
-        .fileImporter(isPresented: $importing, allowedContentTypes: ["lrc", "srt", "txt", "yrc", "qrc", "krc", "ttml"].map { UTType(filenameExtension: $0) ?? UTType(importedAs: "org.jpcorpus.lyrics.\($0)") }, allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: ["lrc", "eslrc", "elrc", "srt", "txt", "yrc", "qrc", "krc", "lys", "ttml"].map { UTType(filenameExtension: $0) ?? UTType(importedAs: "org.jpcorpus.lyrics.\($0)") }, allowsMultipleSelection: false) { result in
             switch result {
             case .failure(let error): model.errorMessage = error.localizedDescription
             case .success(let urls):

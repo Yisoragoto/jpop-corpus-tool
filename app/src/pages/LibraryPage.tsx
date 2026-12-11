@@ -1428,7 +1428,14 @@ export function LibraryPage({
               </div>
             )}
 
-            {lineLoop && <LoopAdjustBar region={lineLoop} timedIds={loopTimedIds} onError={onAudioError} />}
+            {lineLoop && (
+              <LoopAdjustBar
+                region={lineLoop}
+                timedIds={loopTimedIds}
+                durationSec={playback.durationSec}
+                onError={onAudioError}
+              />
+            )}
 
             {lyrics.map((line, idx) => {
               const active = idx === currentLine;

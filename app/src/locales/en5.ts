@@ -941,4 +941,11 @@ export const en5: Record<string, string> = {
   "下一首": "Next",
   "暂停「{title}」": "Pause “{title}”",
   "《{title}》没有音频文件": "“{title}” has no audio file",
+  // #62 词典布局 & #64 循环剪辑滑轨
+  "词典布局": "Dictionary layout",
+  "选择词典卡片在查词结果中的排列方式": "Choose how dictionary cards are arranged in lookup results",
+  "单栏": "Single column",
+  "双栏": "Two columns",
+  "拖动调整循环起点": "Drag to adjust loop start",
+  "拖动调整循环终点": "Drag to adjust loop end",
 };

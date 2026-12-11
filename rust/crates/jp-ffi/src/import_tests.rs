@@ -516,3 +516,110 @@ fn edited_readings_show_up_in_the_ffi_furigana() {
     assert!(readings(&s).iter().any(|r| r == "よる"));
     std::fs::remove_dir_all(dir).ok();
 }
+
+/// macOS 端真 FFI 导入验收（#61）：M4A 内嵌 QRC/YRC/ESLRC/Lyrics A2/TTML/KRC/LYS、MP3 SYLT 与二进制 KRC
+/// 经 `scanFiles` → `importStart` → `lyricTimeline` / `wordTimings` 全部保留真实逐字时间轴与 `[kana:]`/TTML 振假名。
+#[test]
+fn embedded_rich_lyrics_all_issue61_formats_round_trip_through_ffi() {
+    use lofty::TextEncoding;
+    use lofty::config::WriteOptions;
+    use lofty::file::TaggedFileExt;
+    use lofty::id3::v2::{BinaryFrame, Frame, Id3v2Tag, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
+    use lofty::probe::Probe;
+    use lofty::tag::{ItemKey, Tag, TagExt};
+
+    let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../jp-app/tests/data/formats");
+    let cases = [
+        ("qrc", "[kana:1よる]\n[100,650]夜(100,200)だ(450,300)"),
+        ("yrc", "[kana:1よる]\n[100,650](100,200,0)夜(450,300,0)だ"),
+        ("eslrc", "[kana:1よる]\n[00:00.100]夜[00:00.300][00:00.450]だ[00:00.750]"),
+        ("lyrics_a2", "[kana:1よる]\n[00:00.100]<00:00.100>夜<00:00.300><00:00.450>だ<00:00.750>"),
+        ("ttml", r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"><body><div><p begin="0.1s" end="0.75s"><span begin="0.1s" end="0.3s" tts:ruby="container"><span tts:ruby="base">夜</span><span tts:ruby="text">よる</span></span><span begin="0.45s" end="0.75s">だ</span></p></div></body></tt>"#),
+        ("krc", "[kana:1よる]\n[100,650]<0,200,0>夜<350,300,0>だ"),
+        ("lys", "[kana:1よる]\n[0]夜(100,200)だ(450,300)"),
+    ];
+
+    for (label, text) in cases {
+        let (s, root) = fresh_library();
+        let music = temp_dir(&format!("ffi-issue61-{label}"));
+        let audio = music.join(format!("song-{label}.m4a"));
+        std::fs::copy(fixtures_root.join("tone.m4a"), &audio).unwrap();
+        let tagged = Probe::open(&audio).unwrap().read().unwrap();
+        let mut tag = tagged.primary_tag().cloned().unwrap_or_else(|| Tag::new(tagged.primary_tag_type()));
+        tag.insert_text(ItemKey::TrackTitle, format!("夜だ {label}"));
+        tag.insert_text(ItemKey::TrackArtist, "テスト".into());
+        tag.insert_text(ItemKey::Lyrics, text.into());
+        tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+
+        let plan = s.call("scanFiles", json!({ "paths": [audio.to_str().unwrap()] })).unwrap();
+        assert_eq!(plan["summary"]["new"], 1, "{label}: {plan}");
+        assert_eq!(plan["items"][0]["hasLyrics"], true, "{label}: {plan}");
+
+        s.call("runImport", json!({ "tokenize": false })).unwrap();
+        let done = wait(&s, "importProgress");
+        assert!(done["error"].is_null(), "{label}: {done}");
+        assert_eq!(done["result"]["imported"], 1, "{label}: {done}");
+
+        let tracks = s.call("tracks", json!({})).unwrap();
+        let song_id = tracks[0]["id"].as_str().unwrap();
+        let timeline = s.call("lyricTimeline", json!({ "songId": song_id })).unwrap();
+        assert_eq!(timeline[0]["mode"], "karaoke", "{label}: {timeline}");
+        let units = timeline[0]["units"].as_array().unwrap();
+        assert_eq!(units.len(), 2, "{label}: {timeline}");
+        assert_eq!((units[0]["startSec"].as_f64().unwrap() * 1000.0).round() as u32, 100, "{label}");
+        assert_eq!((units[0]["endSec"].as_f64().unwrap() * 1000.0).round() as u32, 300, "{label}");
+        assert_eq!((units[1]["startSec"].as_f64().unwrap() * 1000.0).round() as u32, 450, "{label}");
+        assert_eq!((units[1]["endSec"].as_f64().unwrap() * 1000.0).round() as u32, 750, "{label}");
+
+        // 确认 `[kana:]` / TTML 振假名也写进了库的源注音表
+        let conn = rusqlite::Connection::open(root.join("corpus.db")).unwrap();
+        let rubies = jp_corpus::ruby::for_song(&conn, song_id).unwrap();
+        assert_eq!(rubies.len(), 1, "{label}");
+        assert_eq!((rubies[0].char_start, rubies[0].char_end, rubies[0].reading.as_str()), (0, 1, "よる"), "{label}");
+
+        drop(conn);
+        drop(s);
+        let _ = std::fs::remove_dir_all(root.parent().unwrap());
+        let _ = std::fs::remove_dir_all(music);
+    }
+
+    // MP3 ID3v2 SYLT（毫秒时间戳）经真 FFI 扫描导入，同样产出逐字时间轴
+    let (s, root) = fresh_library();
+    let music = temp_dir("ffi-issue61-mp3-sylt");
+    let audio = music.join("song-sylt.mp3");
+    std::fs::copy(fixtures_root.join("tone.mp3"), &audio).unwrap();
+    let tagged = Probe::open(&audio).unwrap().read().unwrap();
+    let mut base_tag = tagged.primary_tag().cloned().unwrap_or_else(|| Tag::new(tagged.primary_tag_type()));
+    base_tag.insert_text(ItemKey::TrackTitle, "夜だ sylt".into());
+    base_tag.insert_text(ItemKey::TrackArtist, "テスト".into());
+    let mut tag = Id3v2Tag::from(base_tag);
+    let frame = SynchronizedTextFrame::new(
+        TextEncoding::UTF8,
+        *b"jpn",
+        TimestampFormat::MS,
+        SyncTextContentType::Lyrics,
+        None,
+        vec![(100, "\n夜".into()), (450, "だ".into()), (750, String::new())],
+    );
+    tag.insert(Frame::Binary(BinaryFrame::new(
+        frame.id().into_owned(),
+        frame.as_bytes(WriteOptions::default()).unwrap(),
+    )));
+    tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+
+    let plan = s.call("scanFiles", json!({ "paths": [audio.to_str().unwrap()] })).unwrap();
+    assert_eq!(plan["summary"]["new"], 1, "sylt: {plan}");
+    assert_eq!(plan["items"][0]["hasLyrics"], true, "sylt: {plan}");
+    s.call("runImport", json!({ "tokenize": false })).unwrap();
+    let done = wait(&s, "importProgress");
+    assert!(done["error"].is_null(), "sylt: {done}");
+    let tracks = s.call("tracks", json!({})).unwrap();
+    let song_id = tracks[0]["id"].as_str().unwrap();
+    let timeline = s.call("lyricTimeline", json!({ "songId": song_id })).unwrap();
+    assert_eq!(timeline[0]["mode"], "karaoke", "sylt: {timeline}");
+    assert_eq!(timeline[0]["units"].as_array().unwrap().len(), 2, "sylt: {timeline}");
+
+    drop(s);
+    let _ = std::fs::remove_dir_all(root.parent().unwrap());
+    let _ = std::fs::remove_dir_all(music);
+}

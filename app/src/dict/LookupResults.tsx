@@ -15,6 +15,7 @@ import { setDictionariesCollapsed, useCollapsedDictionaries } from "./collapse";
 import { TermEntry } from "./TermEntry";
 import "./dict.css";
 import { tr } from "../i18n";
+import { updateSettings, useAppSettings } from "../settings";
 
 const STYLE_ELEMENT_ID = "dictionary-styles";
 /** 窄栏默认显示几条词条 */
@@ -64,6 +65,7 @@ interface Props {
 
 export function LookupResults({ result, loading, error, emptyText, onLookup, compact = false, entryActions }: Props) {
   const collapsed = useCollapsedDictionaries();
+  const { dictLayout } = useAppSettings();
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => {
@@ -99,6 +101,24 @@ export function LookupResults({ result, loading, error, emptyText, onLookup, com
           <button onClick={() => setDictionariesCollapsed(titles, !allCollapsed)}>
             {allCollapsed ? tr("展开全部词典") : tr("折叠全部词典")}
           </button>
+        )}
+        {titles.length > 1 && (
+          <span className="dict-layout-toggle" role="group" aria-label={tr("词典布局")}>
+            <button
+              className={dictLayout === "single" ? "active" : undefined}
+              aria-pressed={dictLayout === "single"}
+              onClick={() => updateSettings({ dictLayout: "single" })}
+            >
+              {tr("单栏")}
+            </button>
+            <button
+              className={dictLayout === "two" ? "active" : undefined}
+              aria-pressed={dictLayout === "two"}
+              onClick={() => updateSettings({ dictLayout: "two" })}
+            >
+              {tr("双栏")}
+            </button>
+          </span>
         )}
       </div>
       {entries.slice(0, limit).map((entry, i) => (

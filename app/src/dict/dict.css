@@ -208,6 +208,12 @@
 .dict-results-toolbar { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
 .dict-results-toolbar button { color: var(--muted); padding: 1px 6px; border-radius: 4px; }
 .dict-results-toolbar button:hover { color: var(--fg); background: var(--panel-2); }
+.dict-layout-toggle {
+  margin-left: auto; display: inline-flex; gap: 2px; padding: 2px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel);
+}
+.dict-layout-toggle button { padding: 1px 7px; border-radius: 4px; font-size: 11px; }
+.dict-layout-toggle button.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 .dict-more { align-self: flex-start; font-size: 12px; color: var(--accent); padding: 2px 0; }
 .dict-more:hover { text-decoration: underline; }
 .dict-chevron { display: inline-block; width: 1.1em; text-align: center; opacity: .75; }
@@ -234,7 +240,10 @@
 .dict-results { display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.6; }
 .dict-results[data-loading=true] { opacity: .6; }
 .dict-empty { padding: 12px 0; margin: 0; }
-.dict-entry { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 14px 12px; }
+.dict-entry {
+  container-type: inline-size;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 10px 14px 12px;
+}
 .dict-entry-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .dict-headwords { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .dict-headword { font-size: 24px; line-height: 1.9; }
@@ -267,6 +276,16 @@
 .dict-pronunciation-headword { font-size: 12px; color: var(--muted); }
 
 .dict-definitions { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.dict-definitions[data-layout=two] {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start;
+}
+.dict-definitions-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dict-definitions[data-layout=two] .dict-dictionary {
+  min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--content);
+}
+@container (max-width: 559px) {
+  .dict-definitions[data-layout=two] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 .dict-dictionary-name {
   display: inline-flex; align-items: baseline; flex: none; margin-bottom: 2px; padding: 0 6px 0 2px;
   border-radius: 3px; font-size: 11px; line-height: 1.8; color: var(--accent);

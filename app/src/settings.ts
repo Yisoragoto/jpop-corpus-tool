@@ -12,6 +12,8 @@ import { useSyncExternalStore } from "react";
 
 import { PITCH_CACHE_LIMIT_RANGE } from "./pitchCache";
 
+export type DictLayout = "single" | "two";
+
 export interface AppSettings {
   /** 外观：跟随系统 / 浅色 / 深色。窗口本身（亚克力、标题栏）也跟着切，见 `theme.ts` */
   theme: "system" | "light" | "dark";
@@ -49,6 +51,8 @@ export interface AppSettings {
   wordCloudColorByPos: boolean;
   /** 只对完整有效的真实单位时间启用卡拉 OK；其余逐行显示，纯文本不高亮。 */
   karaokeLyrics: boolean;
+  /** 查词结果里词典卡片的排列方式：单栏或双栏（#62） */
+  dictLayout: DictLayout;
 }
 
 export const STAGE_BLUR_LIMITS = [20, 120] as const;
@@ -78,6 +82,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wordCloudHidden: [],
   wordCloudColorByPos: false,
   karaokeLyrics: true,
+  dictLayout: "single",
 };
 
 const STORAGE_KEY = "jp.app.settings";
@@ -122,6 +127,7 @@ export function parseSettings(raw: string | null): AppSettings {
       wordCloudColorByPos:
         typeof parsed.wordCloudColorByPos === "boolean" ? parsed.wordCloudColorByPos : d.wordCloudColorByPos,
       karaokeLyrics: typeof parsed.karaokeLyrics === "boolean" ? parsed.karaokeLyrics : d.karaokeLyrics,
+      dictLayout: parsed.dictLayout === "single" || parsed.dictLayout === "two" ? parsed.dictLayout : d.dictLayout,
       wordCloudHidden: Array.isArray(parsed.wordCloudHidden)
         ? [...new Set(parsed.wordCloudHidden.filter((w): w is string => typeof w === "string" && w.length > 0 && w.length <= 64))].slice(0, 2000)
         : d.wordCloudHidden,

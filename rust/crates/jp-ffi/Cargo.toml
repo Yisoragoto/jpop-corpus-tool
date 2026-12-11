@@ -37,3 +37,7 @@ jp-library = { path = "../jp-library" }
 jp-api = { path = "../jp-api" }
 
 jp-scraper = { path = "../jp-scraper" }
+
+[dev-dependencies]
+lofty = "0.25"
+jp-lyric-format = { path = "../jp-lyric-format" }

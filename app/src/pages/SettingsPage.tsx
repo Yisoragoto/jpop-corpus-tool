@@ -38,7 +38,7 @@ import {
   useLyricsDisplay,
   type FuriganaMode,
 } from "../lyricsDisplay";
-import { DAILY_GOAL_LIMITS, DEFAULT_SETTINGS, STAGE_BLUR_LIMITS, UI_SCALE_LIMITS, UI_SCALE_STEP, updateSettings, useAppSettings } from "../settings";
+import { DAILY_GOAL_LIMITS, DEFAULT_SETTINGS, STAGE_BLUR_LIMITS, UI_SCALE_LIMITS, UI_SCALE_STEP, type DictLayout, updateSettings, useAppSettings } from "../settings";
 import { language, LANGUAGES, setLanguage, tr, type Lang } from "../i18n";
 
 interface Props {
@@ -448,6 +448,20 @@ export function SettingsPage({ health, onError, onChanged }: Props) {
             <>
               <DictionaryManager onError={onError} />
               <Group title={tr("查词结果")}>
+            <SettingCard
+              icon={Icons.dict}
+              title={tr("词典布局")}
+              description={tr("选择词典卡片在查词结果中的排列方式")}
+            >
+              <SettingSelect<DictLayout>
+                value={settings.dictLayout}
+                options={[
+                  { value: "single", label: tr("单栏") },
+                  { value: "two", label: tr("双栏") },
+                ]}
+                onChange={(dictLayout) => updateSettings({ dictLayout })}
+              />
+            </SettingCard>
             <SettingCard icon={Icons.dict} title={tr("折叠记忆")} description={tr("点词典名折叠，之后一直保持")}>
               <button
                 className="tc-btn"

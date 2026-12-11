@@ -21,6 +21,46 @@ export type { LoopRegion };
 /** 一下挪多少（毫秒）：普通 0.1 秒，按着 Alt 0.5 秒 */
 export const FINE_STEP_MS = 100;
 export const COARSE_STEP_MS = 500;
+/** 和 jp-corpus 后端及 macOS LoopAdjustBar 保持一致的边界约束 */
+export const MAX_LOOP_ADJUST_SEC = 10;
+export const MIN_LOOP_DURATION_SEC = 0.3;
+
+export interface TrimRailBounds {
+  lower: number;
+  upper: number;
+  span: number;
+}
+
+/** 剪辑滑轨显示的时间窗口：基准起止各外扩 ±10 秒，受 0 和音频总时长约束 */
+export function trimRailBounds(
+  region: Pick<LoopRegion, "baseStartSec" | "baseEndSec">,
+  durationSec?: number | null,
+): TrimRailBounds {
+  const lower = Math.max(0, region.baseStartSec - MAX_LOOP_ADJUST_SEC);
+  const maxEnd = typeof durationSec === "number" && Number.isFinite(durationSec) && durationSec > 0 ? durationSec : Number.POSITIVE_INFINITY;
+  const upper = Math.min(region.baseEndSec + MAX_LOOP_ADJUST_SEC, maxEnd);
+  const span = Math.max(MIN_LOOP_DURATION_SEC, upper - lower);
+  return { lower, upper, span };
+}
+
+/** 把拖动中的起点/终点夹在允许区间内（±10 秒、0 到时长、且起止至少保留 0.3 秒） */
+export function clampTrimEdge(
+  region: Pick<LoopRegion, "startSec" | "endSec" | "baseStartSec" | "baseEndSec">,
+  edge: "start" | "end",
+  seconds: number,
+  durationSec?: number | null,
+): number {
+  const { upper } = trimRailBounds(region, durationSec);
+  const base = edge === "start" ? region.baseStartSec : region.baseEndSec;
+  const low = Math.max(base - MAX_LOOP_ADJUST_SEC, edge === "start" ? 0 : region.startSec + MIN_LOOP_DURATION_SEC);
+  const high = Math.min(base + MAX_LOOP_ADJUST_SEC, edge === "start" ? region.endSec - MIN_LOOP_DURATION_SEC : upper);
+  if (low > high) return edge === "start" ? region.startSec : region.endSec;
+  return Math.min(high, Math.max(low, seconds));
+}
+
+function sameLoopSelection(a: LoopRegion, b: Pick<LoopRegion, "songId" | "firstUtteranceId" | "lastUtteranceId">): boolean {
+  return a.songId === b.songId && a.firstUtteranceId === b.firstUtteranceId && a.lastUtteranceId === b.lastUtteranceId;
+}
 
 let current: LoopRegion | null = null;
 const listeners = new Set<() => void>();
@@ -86,6 +126,27 @@ export function nudgeLineLoop(change: { startMs?: number; endMs?: number }): Pro
       endDeltaMs: region.endDeltaMs + (change.endMs ?? 0),
     });
     return apply(next, (change.startMs ?? 0) !== 0);
+  });
+}
+
+/** 拖动剪辑手柄松手后直接写入目标微调（毫秒）；若拖动期间已切歌或换区间则忽略 */
+export function setLineLoopDelta(
+  change: { startDeltaMs?: number; endDeltaMs?: number },
+  matching?: Pick<LoopRegion, "songId" | "firstUtteranceId" | "lastUtteranceId">,
+): Promise<boolean> {
+  return serial(async () => {
+    const region = current;
+    if (!region) return false;
+    if (matching && !sameLoopSelection(region, matching)) return true;
+    const startDeltaMs = change.startDeltaMs ?? region.startDeltaMs;
+    const endDeltaMs = change.endDeltaMs ?? region.endDeltaMs;
+    const next = await command("loop_adjust_set", {
+      firstUtteranceId: region.firstUtteranceId,
+      lastUtteranceId: region.lastUtteranceId,
+      startDeltaMs,
+      endDeltaMs,
+    });
+    return apply(next, startDeltaMs !== region.startDeltaMs);
   });
 }
 

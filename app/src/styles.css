@@ -1199,15 +1199,41 @@ div.track-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 1
 .line.current { background: var(--accent-soft); border-radius: 4px; }
 .line.looped { box-shadow: inset 2px 0 0 var(--accent); }
 
-/* 循环区间调整栏（#64）：贴在歌词栏顶上，滚到哪儿都在；一条，不是方框 */
+/* 循环区间调整栏（#64）：贴在歌词栏顶上，滚到哪儿都在；含双手柄剪辑滑轨 */
 .loop-adjust {
   position: sticky; top: 0; z-index: 3;
-  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px;
+  display: flex; flex-direction: column; gap: 6px;
   margin: 0 0 10px; padding: 8px 10px; border-radius: 6px;
   background: var(--content); box-shadow: inset 2px 0 0 var(--accent);
   font-size: 12px;
 }
+.loop-adjust-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .loop-adjust-title { font-weight: 600; }
+.loop-adjust-edges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.loop-trim-rail {
+  position: relative; height: 24px; display: flex; align-items: center;
+  user-select: none; touch-action: none;
+}
+.loop-trim-track {
+  position: relative; width: calc(100% - 32px); height: 4px; margin: 0 16px;
+  border-radius: 999px; background: var(--line-strong);
+}
+.loop-trim-fill {
+  position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--accent);
+}
+.loop-trim-handle {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  width: 16px; height: 22px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--accent); border-radius: 4px;
+  background: var(--panel); color: var(--fg);
+  font-size: 11px; font-weight: 700; line-height: 1; cursor: ew-resize;
+  box-shadow: var(--elevation-card);
+}
+.loop-trim-handle:hover, .loop-trim-handle.dragging {
+  background: var(--accent); color: var(--accent-ink);
+}
+.loop-trim-handle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .loop-edge { display: inline-flex; align-items: center; gap: 2px; }
 .loop-edge-label { color: var(--muted); margin-right: 4px; }
 .loop-step {
@@ -1219,7 +1245,7 @@ div.track-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 1
   min-width: 64px; text-align: center; font-variant-numeric: tabular-nums;
 }
 .loop-time small { margin-left: 3px; color: var(--accent); font-size: 10px; }
-.loop-adjust-actions { display: inline-flex; gap: 12px; margin-left: auto; }
+.loop-adjust-actions { display: inline-flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
 
 /* 改读音（#63）：右键一个词，贴着鼠标弹出来。全屏歌词里也能用，所以层级要压过全屏 */
 .reading-editor {

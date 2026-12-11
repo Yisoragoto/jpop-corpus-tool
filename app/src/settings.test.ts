@@ -75,3 +75,13 @@ describe("界面大小", () => {
     expect(parseSettings(null).uiScale).toBe(100);
   });
 });
+
+describe("词典布局", () => {
+  it("默认单栏，支持双栏，坏值退回单栏", () => {
+    expect(parseSettings(null).dictLayout).toBe("single");
+    expect(parseSettings(JSON.stringify({ dictLayout: "two" })).dictLayout).toBe("two");
+    expect(parseSettings(JSON.stringify({ dictLayout: "single" })).dictLayout).toBe("single");
+    expect(parseSettings(JSON.stringify({ dictLayout: "three" })).dictLayout).toBe("single");
+    expect(parseSettings(JSON.stringify({ dictLayout: 2 })).dictLayout).toBe("single");
+  });
+});

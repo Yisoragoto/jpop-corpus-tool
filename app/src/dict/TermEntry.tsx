@@ -27,6 +27,7 @@ import { distributeFurigana } from "./japanese";
 import { DownstepNotation, PitchText } from "./Pronunciation";
 import { DefinitionImage, StructuredContentView, type RenderContext } from "./StructuredContent";
 import { tr } from "../i18n";
+import { useAppSettings } from "../settings";
 
 /** 一本词典的释义展开后最多先显示多高（像素），超出截断 */
 const CLAMP_HEIGHT = { full: 420, compact: 200 };
@@ -290,6 +291,7 @@ function Definitions({
   compact: boolean;
 }) {
   const collapsed = useCollapsedDictionaries();
+  const { dictLayout } = useAppSettings();
   // 释义已按词典顺序排好；连续同一本的归成一组
   const groups: [string, TermDefinition[]][] = [];
   for (const definition of definitions) {
@@ -300,61 +302,80 @@ function Definitions({
       groups.push([definition.dictionary, [definition]]);
     }
   }
+  const twoColumns = dictLayout === "two" && groups.length > 1;
+  const renderGroup = ([dictionary, list]: [string, TermDefinition[]], gi: number) => {
+    const isCollapsed = collapsed.has(dictionary);
+    return (
+      <section
+        key={`${dictionary}-${gi}`}
+        className="dict-dictionary"
+        data-collapsed={isCollapsed ? "true" : undefined}
+      >
+        <button
+          className="dict-dictionary-name"
+          onClick={() => setDictionaryCollapsed(dictionary, !isCollapsed)}
+          title={isCollapsed ? tr("展开这本词典（之后查词也保持展开）") : tr("折叠这本词典（之后查词也保持折叠）")}
+        >
+          <span className="dict-chevron" aria-hidden="true">
+            {isCollapsed ? "▸" : "▾"}
+          </span>
+          {list[0]?.dictionaryAlias ?? dictionary}
+        </button>
+        {isCollapsed ? (
+          <button className="dict-dictionary-preview" onClick={() => setDictionaryCollapsed(dictionary, false)}>
+            {previewText(list.flatMap((d) => d.entries))}
+          </button>
+        ) : (
+          <Clamp maxHeight={compact ? CLAMP_HEIGHT.compact : CLAMP_HEIGHT.full}>
+            <ol className="dict-definition-list">
+              {list.map((definition) => (
+                <li key={definition.id} className="dict-definition definition-item" data-dictionary={dictionary}>
+                  {(headwords.length > 1 && definition.headwordIndices.length < headwords.length) ||
+                  definition.tags.some((t) => !t.redundant) ? (
+                    <div className="dict-definition-meta">
+                      {headwords.length > 1 && definition.headwordIndices.length < headwords.length && (
+                        <span className="dict-definition-only">
+                          {definition.headwordIndices.map((i) => headwordLabel(headwords[i])).join(tr("、"))}
+                        </span>
+                      )}
+                      <TagList tags={definition.tags} />
+                    </div>
+                  ) : null}
+                  <ul className="gloss-list">
+                    {definition.entries.map((glossary, i) => (
+                      <li key={i} className="gloss-item">
+                        <Glossary entry={glossary} context={{ dictionary, onLookup }} />
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ol>
+          </Clamp>
+        )}
+      </section>
+    );
+  };
+
+  if (twoColumns) {
+    // 奇偶交错放进两列，和 macOS 版一致，避免某本长词典把同行另一边拉出大块空白
+    const left: [[string, TermDefinition[]], number][] = [];
+    const right: [[string, TermDefinition[]], number][] = [];
+    groups.forEach((group, gi) => (gi % 2 === 0 ? left : right).push([group, gi]));
+    return (
+      <div className="dict-definitions" data-layout="two">
+        {[left, right].map((col, ci) => (
+          <div key={ci} className="dict-definitions-col">
+            {col.map(([group, gi]) => renderGroup(group, gi))}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div className="dict-definitions">
-      {groups.map(([dictionary, list], gi) => {
-        const isCollapsed = collapsed.has(dictionary);
-        return (
-          <section
-            key={`${dictionary}-${gi}`}
-            className="dict-dictionary"
-            data-collapsed={isCollapsed ? "true" : undefined}
-          >
-            <button
-              className="dict-dictionary-name"
-              onClick={() => setDictionaryCollapsed(dictionary, !isCollapsed)}
-              title={isCollapsed ? tr("展开这本词典（之后查词也保持展开）") : tr("折叠这本词典（之后查词也保持折叠）")}
-            >
-              <span className="dict-chevron" aria-hidden="true">
-                {isCollapsed ? "▸" : "▾"}
-              </span>
-              {list[0]?.dictionaryAlias ?? dictionary}
-            </button>
-            {isCollapsed ? (
-              <button className="dict-dictionary-preview" onClick={() => setDictionaryCollapsed(dictionary, false)}>
-                {previewText(list.flatMap((d) => d.entries))}
-              </button>
-            ) : (
-              <Clamp maxHeight={compact ? CLAMP_HEIGHT.compact : CLAMP_HEIGHT.full}>
-                <ol className="dict-definition-list">
-                  {list.map((definition) => (
-                    <li key={definition.id} className="dict-definition definition-item" data-dictionary={dictionary}>
-                      {(headwords.length > 1 && definition.headwordIndices.length < headwords.length) ||
-                      definition.tags.some((t) => !t.redundant) ? (
-                        <div className="dict-definition-meta">
-                          {headwords.length > 1 && definition.headwordIndices.length < headwords.length && (
-                            <span className="dict-definition-only">
-                              {definition.headwordIndices.map((i) => headwordLabel(headwords[i])).join(tr("、"))}
-                            </span>
-                          )}
-                          <TagList tags={definition.tags} />
-                        </div>
-                      ) : null}
-                      <ul className="gloss-list">
-                        {definition.entries.map((glossary, i) => (
-                          <li key={i} className="gloss-item">
-                            <Glossary entry={glossary} context={{ dictionary, onLookup }} />
-                          </li>
-                        ))}
-                      </ul>
-                    </li>
-                  ))}
-                </ol>
-              </Clamp>
-            )}
-          </section>
-        );
-      })}
+    <div className="dict-definitions" data-layout="single">
+      {groups.map((group, gi) => renderGroup(group, gi))}
     </div>
   );
 }
