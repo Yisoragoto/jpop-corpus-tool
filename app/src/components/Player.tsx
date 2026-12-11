@@ -20,9 +20,10 @@ import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 
-import { api, formatDuration, PITCH_STEPS, pitchLabel, RATE_STEPS, type PlaybackState } from "../api";
+import { api, formatDuration, PITCH_STEPS, pitchLabel, RATE_STEPS, type LyricLine, type PlaybackState } from "../api";
 import { useCoverTint } from "../coverColor";
 import { Cover } from "./Cover";
+import { NowCaption } from "./NowCaption";
 import { useSpectrum } from "../usePlayback";
 import { tr } from "../i18n";
 
@@ -46,6 +47,8 @@ interface Props {
   onNext: (() => void) | null;
   /** 下一首的歌名（下一首按钮的提示） */
   upNext: string | null;
+  /** 非曲库页面正在唱的那一句歌词：融入左侧区域，点击回到曲库对应行 */
+  caption?: { line: LyricLine; onReveal: () => void } | undefined;
   onError: (message: string) => void;
 }
 
@@ -60,6 +63,7 @@ export function Player({
   onPrevious,
   onNext,
   upNext,
+  caption,
   onError,
 }: Props) {
   const [scrubbing, setScrubbing] = useState<number | null>(null);
@@ -175,27 +179,30 @@ export function Player({
       </div>
 
       <div className="player-row">
-        <div
-          className={`player-now ${onOpenStage ? "clickable" : ""}`}
-          role={onOpenStage ? "button" : undefined}
-          tabIndex={onOpenStage ? 0 : undefined}
-          title={onOpenStage ? tr("打开全屏歌词") : undefined}
-          onClick={() => onOpenStage?.()}
-          onKeyDown={(e) => {
-            if (onOpenStage && (e.key === "Enter" || e.key === " ")) {
-              e.preventDefault();
-              onOpenStage();
-            }
-          }}
-        >
-          {/* key 换歌就重挂，封面和歌名一起滑进来 */}
-          <div className="now-swap" key={state.songId ?? "none"}>
-            <Cover path={coverPath} size={48} rounded={6} />
-            <div className="now-text">
-              <span className="now-title">{title || "—"}</span>
-              <span className="now-artist">{artist}</span>
+        <div className="player-left">
+          <div
+            className={`player-now ${onOpenStage ? "clickable" : ""}`}
+            role={onOpenStage ? "button" : undefined}
+            tabIndex={onOpenStage ? 0 : undefined}
+            title={onOpenStage ? tr("打开全屏歌词") : undefined}
+            onClick={() => onOpenStage?.()}
+            onKeyDown={(e) => {
+              if (onOpenStage && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                onOpenStage();
+              }
+            }}
+          >
+            {/* key 换歌就重挂，封面和歌名一起滑进来 */}
+            <div className="now-swap" key={state.songId ?? "none"}>
+              <Cover path={coverPath} size={48} rounded={6} />
+              <div className="now-text">
+                <span className="now-title">{title || "—"}</span>
+                <span className="now-artist">{artist}</span>
+              </div>
             </div>
           </div>
+          {caption && <NowCaption line={caption.line} onReveal={caption.onReveal} />}
         </div>
 
         {/* 走带：照 Apple Music，只有图标没有底框；鼠标移上去才浮出一圈玻璃 */}

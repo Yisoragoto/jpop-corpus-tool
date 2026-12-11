@@ -629,8 +629,6 @@ export const en5: Record<string, string> = {
   "出处": "Where",
   "出现在哪些歌里，点一首就从这个词开始放": "Songs where it appears; click one to play from the word",
   "正在播放的这一句": "Line now playing",
-  "回到这一行": "Go to this line",
-  "全屏歌词（退出后回到这里）": "Full-screen lyrics (returns here when you exit)",
   "系统默认": "System default",
   "界面大小": "Interface size",
   "{uiFont}（本机没有）": "{uiFont} (not installed)",

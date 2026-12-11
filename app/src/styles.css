@@ -202,6 +202,10 @@
   --stroke-strong-disabled: #ffffff28;
   --panel: #ffffff0d;
   --panel-2: #ffffff08;
+  --home-panel-wall: rgba(18, 18, 24, .74);
+  --home-panel-wall-border: rgba(255, 255, 255, .10);
+  --home-search-wall: rgba(18, 18, 24, .66);
+  --home-search-wall-focus: rgba(24, 24, 32, .82);
   --card-stroke: #00000019;
   --line: #ffffff15;
   --surface-stroke: #75757566;
@@ -267,6 +271,10 @@
   --stroke-strong-disabled: #00000037;
   --panel: #ffffffb3;
   --panel-2: #f6f6f680;
+  --home-panel-wall: rgba(250, 250, 252, .84);
+  --home-panel-wall-border: rgba(0, 0, 0, .08);
+  --home-search-wall: rgba(250, 250, 252, .78);
+  --home-search-wall-focus: rgba(255, 255, 255, .92);
   --card-stroke: #0000000f;
   --line: #0000000f;
   --flyout-stroke: #0000000f;
@@ -1010,8 +1018,10 @@ div.track-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 1
   align-items: center; gap: 16px;
 }
 
-/* 左：这首歌 */
+/* 左：这首歌 + 融入左侧的当前歌词 */
+.player-left { display: flex; align-items: center; gap: 14px; min-width: 0; }
 .player-now { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.player-left:has(.player-caption) .player-now { flex: 0 1 auto; max-width: 220px; }
 /* 左下角这张卡片可以点：进全屏歌词 */
 .player-now.clickable { cursor: pointer; border-radius: 8px; padding: 4px; margin: -4px; }
 .player-now.clickable:hover { background: var(--control-hover); }
@@ -1782,7 +1792,7 @@ table.data .bar-col .freq-bar { display: block; }
 
 /* 搜索栏：圆角胶囊，结果在下面展开（借命令面板的行样式） */
 .home-search {
-  position: relative; display: flex; align-items: center; gap: 10px;
+  position: relative; z-index: 10; display: flex; align-items: center; gap: 10px;
   height: 40px; padding: 0 14px; border-radius: 20px;
   background: var(--control); border: 1px solid var(--line);
   transition: background var(--motion-fast), border-color var(--motion-fast);
@@ -1852,10 +1862,10 @@ table.data .bar-col .freq-bar { display: block; }
 
 /* 语料库 */
 .home-stats { margin: 0; display: flex; flex-direction: column; }
-.home-stats > div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; }
+.home-stats > div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0; }
 .home-stats > div + div { border-top: 1px solid var(--line); }
-.home-stats dt { color: var(--muted); font-size: 12px; }
-.home-stats dd { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+.home-stats dt { color: var(--muted); font-size: 13px; }
+.home-stats dd { margin: 0; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 
 /* 最近添加 */
 .home-added { list-style: none; margin: 0 -8px; padding: 0; }
@@ -3181,6 +3191,21 @@ body.col-resizing .columns.library-page { transition: none; }
 
 /* 首页的磁贴和面板 */
 .home-panel { background: var(--panel); border-radius: 12px; padding: 16px 18px; min-width: 0; animation: rise-in var(--motion-fast) var(--ease-out) backwards; }
+/* 封面墙开着时，浅透明 --panel 会让底层亮色封面直接透出来干扰文字，改用带毛玻璃的半透明衬底 */
+.cover-wall + .app[data-route="home"] .home-panel {
+  background: var(--home-panel-wall);
+  border: 1px solid var(--home-panel-wall-border);
+  backdrop-filter: blur(22px) saturate(140%);
+}
+.cover-wall + .app[data-route="home"] .home-search {
+  background: var(--home-search-wall);
+  border-color: var(--home-panel-wall-border);
+  backdrop-filter: blur(18px) saturate(140%);
+}
+.cover-wall + .app[data-route="home"] .home-search:focus-within {
+  background: var(--home-search-wall-focus);
+  border-color: var(--accent);
+}
 .home-recent > * { transition: transform var(--motion-fast) var(--ease-out); }
 .home-recent > *:hover { transform: none; }
 .home-tile-cover .cover { transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast); }
@@ -4028,21 +4053,48 @@ input[aria-invalid="true"], input[aria-invalid="true"]:focus { border-bottom-col
 .te-edge-input { width: 92px; text-align: center; font-variant-numeric: tabular-nums; }
 .te-keys { margin: 0; font-size: 11px; color: var(--muted); }
 
-/* ── 「正在唱」：每个页面底部一行字幕（资料库除外，那里有歌词栏）── */
-.now-caption {
-  display: flex; align-items: center; gap: 18px; padding: 10px 24px; min-height: 56px;
-  border-top: 1px solid var(--line); background: var(--shell);
+/* ── 「正在唱」：融入底部播放条左侧的一行字幕（资料库除外，那里有歌词栏）── */
+.player-caption {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 6px 10px 6px 14px;
+  border-radius: 6px;
+  text-align: left;
+  color: var(--fg);
+  transition: background var(--motion-fast), color var(--motion-fast);
 }
-.now-caption-meta { display: grid; min-width: 0; flex: 0 1 180px; }
-.now-caption-meta strong { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now-caption-meta small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.now-caption-line {
-  flex: 1 1 auto; min-width: 0; margin: 0; font-size: 19px; letter-spacing: .02em;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; animation: wc-line-in .35s var(--ease-out) backwards;
+.player-caption::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 22px;
+  background: var(--line);
 }
-.now-caption-line mark { background: none; color: var(--accent-text); font-weight: 600; }
-.now-caption-actions { display: flex; align-items: center; gap: 8px; flex: none; }
-@media (prefers-reduced-motion: reduce) { .now-caption-line { animation: none; } }
+.player-caption:hover { background: var(--control-hover); }
+.player-caption:active { background: var(--control-press); }
+.player-caption-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.4;
+  letter-spacing: .02em;
+  color: var(--fg);
+  opacity: .92;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: wc-line-in .35s var(--ease-out) backwards;
+}
+.player-caption:hover .player-caption-text { opacity: 1; }
+.player-caption-text mark { background: none; color: var(--accent-text); font-weight: 600; }
+@media (max-width: 960px) { .player-caption { display: none; } }
+@media (prefers-reduced-motion: reduce) { .player-caption-text { animation: none; } }
 
 
 .nav button:active, .nav-search:active { background: var(--subtle-pressed); color: var(--text-press); }

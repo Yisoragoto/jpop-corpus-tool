@@ -23,7 +23,6 @@ import { CommandPalette, type PaletteCommand, type PaletteMode } from "./compone
 import { NavIcon } from "./components/NavIcons";
 import { CorpusStatus } from "./components/CorpusStatus";
 import { invalidatePerformers } from "./components/PerformerPicker";
-import { NowCaption } from "./components/NowCaption";
 import type { WordPanelLinks } from "./components/WordWhere";
 import { Player } from "./components/Player";
 import { SudachiBanner } from "./components/SudachiBanner";
@@ -723,17 +722,6 @@ export default function App() {
           />
         )}
         </div>
-        {route !== "library" && library.selected !== null && captionLine !== undefined && (
-          <NowCaption
-            track={library.selected}
-            line={captionLine}
-            onReveal={() => {
-              setSongWanted(true);
-              setRoute("library");
-            }}
-            onFullscreen={openStage}
-          />
-        )}
       </main>
 
       {pickLanguage && <LanguagePicker onDone={() => setPickLanguage(false)} />}
@@ -768,6 +756,17 @@ export default function App() {
         onPrevious={queue.previous}
         onNext={queue.next}
         upNext={queue.upNext?.title ?? null}
+        caption={
+          route !== "library" && library.selected !== null && captionLine !== undefined
+            ? {
+                line: captionLine,
+                onReveal: () => {
+                  setSongWanted(true);
+                  setRoute("library");
+                },
+              }
+            : undefined
+        }
         onError={onError}
       />
     </div>
