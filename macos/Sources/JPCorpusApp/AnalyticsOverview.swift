@@ -14,26 +14,29 @@ struct AnalyticsOverview: View {
     @State private var years: [YearStats] = []
     @State private var overview: Overview?
     @State private var report: CorpusReport?
-    @State private var words: [FrequencyItem]?
+    @State private var words: WordHighlights?
     @State private var whole: LexicalRow?
 
-    private static let contentPos: Set<String> = ["NOUN", "VERB", "ADJ", "ADV", "PROPN"]
     private var scope: AnalysisScope {
         AnalysisScope(subcorpus: SubcorpusScope.subcorpus(filter), unit: filter.distinctLines ? .distinctLines : .tokens, jpOnly: filter.jpOnly)
     }
-    /// 来自重复行的词次占比
-    private var repeatShare: Double? {
-        guard let words, !words.isEmpty else { return nil }
-        let raw = words.reduce(Int64(0)) { $0 + $1.rawFreq }, distinct = words.reduce(Int64(0)) { $0 + $1.distinctFreq }
-        return raw > 0 ? 1 - Double(distinct) / Double(raw) : nil
-    }
-    private var topContent: [FrequencyItem] { Array((words ?? []).filter { Self.contentPos.contains($0.pos) }.prefix(10)) }
-    /// 只在一首歌里出现的词（英文副歌、口癖）重复占比天然接近 100%，至少要两首
-    private var inflated: [FrequencyItem] {
-        Array((words ?? [])
-            .filter { $0.rawFreq >= 10 && $0.songs >= 2 && $0.pos != "AUX" && $0.pos != "ADP" }
-            .sorted { $0.repeatShare != $1.repeatShare ? $0.repeatShare > $1.repeatShare : $0.rawFreq > $1.rawFreq }
-            .prefix(10))
+
+    private struct WordHighlights: Sendable {
+        let repeatShare: Double?
+        let topContent: [FrequencyItem]
+        let inflated: [FrequencyItem]
+
+        nonisolated init(items: [FrequencyItem]) {
+            let contentPOS: Set<String> = ["NOUN", "VERB", "ADJ", "ADV", "PROPN"]
+            let raw = items.reduce(Int64(0)) { $0 + $1.rawFreq }
+            let distinct = items.reduce(Int64(0)) { $0 + $1.distinctFreq }
+            repeatShare = raw > 0 ? 1 - Double(distinct) / Double(raw) : nil
+            topContent = Array(items.lazy.filter { contentPOS.contains($0.pos) }.prefix(10))
+            inflated = Array(items
+                .filter { $0.rawFreq >= 10 && $0.songs >= 2 && $0.pos != "AUX" && $0.pos != "ADP" }
+                .sorted { $0.repeatShare != $1.repeatShare ? $0.repeatShare > $1.repeatShare : $0.rawFreq > $1.rawFreq }
+                .prefix(10))
+        }
     }
 
     var body: some View {
@@ -44,12 +47,12 @@ struct AnalyticsOverview: View {
                     OverviewBlock(title: "文字构成", hint: "整个范围里各类文字占的字数", link: "按演唱者看 →", onLink: { go(9) }) { ScriptBlock(whole: whole) }
                     OverviewBlock(title: "曲库按年份", hint: "整个曲库，不受范围影响") { YearBars(years: years) }
                     OverviewBlock(title: "高频实词", link: "完整词表 →", onLink: { go(0) }) {
-                        WordBars(items: topContent, value: { Double($0.freq) }, label: { grouped($0.freq) },
+                        WordBars(items: words?.topContent ?? [], value: { Double($0.freq) }, label: { grouped($0.freq) },
                                  detail: { $0.dispersion.map { String(format: "DP %.2f", $0.dp) } ?? "" },
                                  detailHelp: "DP：越接近 0 在各首歌里分布越均匀", warn: false) { app.search($0.lemma) }
                     }
                     OverviewBlock(title: "副歌撑大的词", hint: "频次大半来自重复唱的行", link: "两种口径对比 →", onLink: { go(4) }) {
-                        WordBars(items: inflated, value: { $0.repeatShare }, label: { String(format: "%.0f%%", $0.repeatShare * 100) },
+                        WordBars(items: words?.inflated ?? [], value: { $0.repeatShare }, label: { String(format: "%.0f%%", $0.repeatShare * 100) },
                                  detail: { "\($0.rawFreq) → \($0.distinctFreq)" },
                                  detailHelp: "全部词次 → 重复行只算一次", warn: true) { app.search($0.lemma) }
                     }
@@ -68,18 +71,28 @@ struct AnalyticsOverview: View {
         .clearScrollBackground()
         .task(id: "\(app.libraryURL?.path ?? "")|\(app.library.version)") {
             guard let core = app.core else { return }
-            do { years = try await core.timeline(); overview = try await core.overview() }
-            catch { app.errorMessage = error.localizedDescription }
+            do {
+                let timeline = try await core.timeline()
+                guard !Task.isCancelled else { return }
+                years = timeline
+                let summary = try await core.overview()
+                guard !Task.isCancelled else { return }
+                overview = summary
+            } catch {
+                if !Task.isCancelled { app.errorMessage = error.localizedDescription }
+            }
         }
-        .task(id: "\(filter)|\(app.library.version)") {
+        .task(id: "\(app.libraryGeneration)|\(filter)|\(app.library.version)") {
             guard let core = app.core else { return }
             report = nil; words = nil; whole = nil
             let scope = scope, filter = filter
             do {
                 let fresh = try await core.statsReport(filter)
-                if !Task.isCancelled { report = fresh.report }
-                let freq = try await core.frequency(FrequencyQuery(scope: scope, pos: nil, limit: 1_000_000))
-                if !Task.isCancelled { words = freq.items }
+                guard !Task.isCancelled else { return }
+                report = fresh.report
+                let highlights = try await loadWordHighlights(core: core, scope: scope)
+                guard !Task.isCancelled else { return }
+                words = highlights
                 let lexical = try await core.lexicalProfile(LexicalQuery(scope: scope))
                 if !Task.isCancelled { whole = lexical.rows.first }
             } catch {
@@ -88,13 +101,19 @@ struct AnalyticsOverview: View {
         }
     }
 
+    private nonisolated func loadWordHighlights(core: CorpusClient, scope: AnalysisScope) async throws -> WordHighlights {
+        let freq = try await core.frequency(FrequencyQuery(scope: scope, pos: nil, limit: 1_000_000))
+        try Task.checkCancellation()
+        return WordHighlights(items: freq.items)
+    }
+
     private var kpis: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 10)], spacing: 10) {
             Kpi(value: report.map { grouped($0.songCount) } ?? "…", label: "曲目")
             Kpi(value: report.map { grouped($0.utteranceCount) } ?? "…", label: "歌词行")
             Kpi(value: report.map { grouped($0.tokenCount) } ?? "…", label: "词次", hint: "不含标点")
             Kpi(value: report.map { grouped($0.typeCount) } ?? "…", label: "词种", hint: "不同的词元")
-            Kpi(value: repeatShare.map { String(format: "%.1f%%", $0 * 100) } ?? "…", label: "来自重复行", hint: "同一首歌里重复唱的行占的词次")
+            Kpi(value: words?.repeatShare.map { String(format: "%.1f%%", $0 * 100) } ?? "…", label: "来自重复行", hint: "同一首歌里重复唱的行占的词次")
             Kpi(value: whole == nil ? "…" : whole?.mattr.map { String(format: "%.3f", $0) } ?? "—", label: "MATTR", hint: "不受长度影响的词汇丰富度（窗口 50）")
         }
     }

@@ -140,7 +140,6 @@ private struct UpdateDialogView: View {
                     UpdateDownloadProgress(fraction: app.updates.downloadFraction, installing: app.updates.installing)
                 }
                 HStack {
-                    Button("前往发布页") { Task { await openRelease(release.url, app: app) } }
                     Spacer()
                     if app.updates.offerSkip { Button("跳过这个版本") { Task { await app.updates.skip() } } }
                     Button("稍后") { app.updates.showDialog = false }.keyboardShortcut(.cancelAction)
@@ -283,12 +282,22 @@ struct CloudPreferencesView: View {
 @MainActor
 struct DictionaryPreferencesView: View {
     var onManage: () -> Void
+    @AppStorage(LookupPreferences.twoColumns) private var twoColumns = false
     @AppStorage("dict.collapsed") private var collapsedJSON = "[]"
 
     var body: some View {
         SettingGroup("查词结果") {
             SettingRow(icon: "character.book.closed", title: "管理词典", description: "导入、启用、排序 Yomitan 词典") {
                 Button("管理词典", action: onManage)
+            }
+            SettingDivider()
+            SettingRow(icon: "rectangle.split.2x1", title: "词典布局", description: "选择词典卡片在查词结果中的排列方式") {
+                Picker("词典布局", selection: $twoColumns) {
+                    Text("单栏").tag(false)
+                    Text("双栏").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
             }
             SettingDivider()
             SettingRow(icon: "rectangle.compress.vertical", title: "折叠记忆", description: "查词结果里折叠的词典，下次查词时保持折叠") {

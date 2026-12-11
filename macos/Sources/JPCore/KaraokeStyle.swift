@@ -52,6 +52,20 @@ public struct KaraokeStyle: Codable, Equatable, Sendable {
     /// 默认是原来的样子；KTV 风格的预设由用户自己挑
     public static var standard: KaraokeStyle { presets[.plain]! }
 
+    public static let macOSDefault = KaraokeStyle(
+        fontFamily: "", fontSize: 56, fontWeight: 600,
+        unsungFill: "#c1bbbc", unsungStroke: "#28252a", unsungGlow: "#000000",
+        sungFill: "#fff1da", sungStroke: "#28252a", sungGlow: "#f2c79b",
+        strokeWidth: 0, glowStrength: 0, shadowColor: "#000000", shadowDepth: 0, staggered: true
+    )
+
+    public var applyingMacOSDefault: KaraokeStyle {
+        var style = Self.macOSDefault
+        style.fontFamily = fontFamily
+        style.fontSize = fontSize
+        return style
+    }
+
     public static let fontSizeRange: ClosedRange<Double> = 28...96
     public static let fontWeightRange: ClosedRange<Int> = 400...900
     public static let strokeWidthRange: ClosedRange<Double> = 0...12

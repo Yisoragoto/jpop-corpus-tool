@@ -20,6 +20,8 @@ struct LibrarySourcesView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("来源文件夹").font(.app(.title3).bold())
                     Text("扫描只对账，确认了才写库").font(.app(.caption)).foregroundStyle(.secondary)
+                    Text("添加文件夹时，会重新连接其中能唯一配对的失效音频路径。")
+                        .font(.app(.caption)).foregroundStyle(.secondary)
                 }
                 if model.sources.isEmpty {
                     if model.loaded { emptyState }

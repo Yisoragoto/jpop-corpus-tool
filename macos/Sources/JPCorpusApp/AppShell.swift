@@ -83,6 +83,7 @@ struct AppShell<Detail: View>: View {
                 guard value != style else { return }
                 withAnimation(Self.motion) { style = value }
             }
+            .modifier(CloudCoverLoader())
             .toolbar {
                 ToolbarItem(placement: .navigation) {
                     Button {

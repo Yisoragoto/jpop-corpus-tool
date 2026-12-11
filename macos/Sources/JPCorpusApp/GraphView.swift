@@ -116,7 +116,7 @@ struct GraphView: View {
                         }.buttonStyle(.plain)
                     } }
                     Text("至少一起 \(model.minShared) 首").font(.app(.caption))
-                    Slider(value: Binding(get: { Double(model.minShared) },set: { model.minShared = Int64($0) }),in: 1...6,step: 1)
+                    SolidThumbSlider(title: "至少一起演出的歌曲数", value: Binding(get: { Double(model.minShared) }, set: { model.minShared = Int64($0) }), range: 1...6, step: 1)
                     Text("\(graph.nodes.count) 人 · \(graph.links.count) 条关系").font(.app(.caption)).foregroundStyle(.secondary)
                     if model.around != nil { Button("返回全图") { model.around = nil } }
                     Button { fit(geometry.size) } label: { Label("适合窗口",systemImage: "arrow.up.left.and.arrow.down.right") }.buttonStyle(.borderless)

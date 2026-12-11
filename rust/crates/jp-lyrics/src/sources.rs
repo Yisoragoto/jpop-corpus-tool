@@ -439,7 +439,7 @@ pub fn apply_source(
     ensure!(row.song_id == song_id, "来源 {source_id} 不是这首歌的");
     ensure!(row.role == "original", "这是一份译文，不能当原文用；在「译文」里选它");
     let raw = store::raw_text(conn, source_id)?.context("这个来源当时没有保存原文，没法重新挂上")?;
-    let text = canonical_lrc(&raw, &row.raw_format)?;
+    let decoded = jp_lyric_format::decode_str(&raw, Some(&row.raw_format))?;
     let (artist, title): (String, String) =
         conn.query_row("SELECT artist, title FROM songs WHERE id=?1", [song_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let source_type = if row.source_type.is_empty() {
@@ -453,19 +453,18 @@ pub fn apply_source(
         row.source_type.clone()
     };
     let lineage = jp_import::LyricSource::new(&source_type, &row.provider, &row.source_ref, if by_user { "user" } else { "system" });
-    let converted = text != raw;
     let attached = crate::lyrics::apply_with_lineage(
         conn,
         lyrics_dir,
         SongRef { id: song_id, artist: &artist, title: &title },
-        &text,
+        &decoded.lrc,
         attached_source(&row),
         &row.provider,
         Some(lineage),
         analyzer,
         None,
         None,
-        converted.then_some((row.raw_format.as_str(), raw.as_str())),
+        Some(&decoded),
     )?;
     let tx = conn.transaction()?;
     // 版本登记时会把来源落到同一行（同一类、同一名字）。万一没落到（老数据名字对不上），
@@ -629,6 +628,32 @@ mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap()
+    }
+
+    #[test]
+    fn switching_to_a_local_source_and_restoring_it_keep_source_readings() {
+        let dir = scratch("rich-source");
+        let audio = dir.join("song.m4a");
+        let lyric = audio.with_extension("qrc");
+        std::fs::write(&lyric, "[kana:1よる]\n[1000,650]夜(1000,200)だ(1350,300)").unwrap();
+        let mut corpus = db(&audio);
+        let db = corpus.connection_mut();
+        let lyrics_dir = dir.join("lyrics");
+        discover_local(db, "s").unwrap();
+        let source = view(db, "s").unwrap().sources.into_iter()
+            .find(|row| row.raw_format == "qrc").unwrap();
+        apply_source(db, &lyrics_dir, "s", source.id, true, None).unwrap();
+        let ruby = jp_corpus::ruby::for_song(db, "s").unwrap();
+        assert_eq!(ruby.len(), 1);
+        assert_eq!(ruby[0].reading, "よる");
+        let version = db.query_row("SELECT id FROM lyric_versions WHERE song_id='s' AND is_current=1", [], |r| r.get(0)).unwrap();
+        let sibling = audio.with_extension("lrc");
+        std::fs::write(&sibling, "[00:02]朝だ").unwrap();
+        crate::lyrics::attach_from_file(db, &lyrics_dir, "s", &sibling, None).unwrap();
+        assert!(jp_corpus::ruby::for_song(db, "s").unwrap().is_empty());
+        crate::lyrics::restore_version(db, &lyrics_dir, "s", version, None).unwrap();
+        assert_eq!(jp_corpus::ruby::for_song(db, "s").unwrap()[0].reading, "よる");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

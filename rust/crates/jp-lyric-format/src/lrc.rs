@@ -166,6 +166,57 @@ enum ThreePartFormat {
 
 /// 解析一份 LRC。
 pub fn parse(text: &str) -> ParsedLrc {
+    let mut result = parse_unsorted(text);
+    result.lines.sort_by(lyric_order);
+    result
+}
+
+pub(crate) fn parse_with_kana(text: &str, header: &str) -> (ParsedLrc, Vec<Vec<crate::RubyText>>) {
+    use std::collections::{HashMap, VecDeque};
+    let format = detect_three_part_format(text);
+    let offset = find_offset_sec(text);
+    let source: Vec<_> = text.lines().filter_map(|raw| {
+        if is_metadata_tag(raw.trim()) || raw.trim_start().starts_with('{') {
+            return None;
+        }
+        let (stamps, body) = split_timestamps_with(raw.trim(), format);
+        let (body, _) = take_word_timestamps(body, stamps.first().copied());
+        let body = body.trim();
+        (!body.is_empty()).then(|| (stamps, body.to_string()))
+    }).collect();
+    let rubies = crate::kana::readings(header, source.iter().map(|(_, body)| body.as_str()));
+    let mut parsed = parse_unsorted(text);
+    let mut indexed = HashMap::<_, VecDeque<_>>::new();
+    if let Some(rubies) = rubies {
+        for ((stamps, body), rubies) in source.iter().zip(rubies) {
+            if stamps.is_empty() {
+                indexed.entry((None, body.as_str())).or_default().push_back(rubies);
+            } else {
+                for stamp in stamps {
+                    let millis = ((*stamp - offset).max(0.0) * 1000.0).round() as u64;
+                    indexed.entry((Some(millis), body.as_str())).or_default().push_back(rubies.clone());
+                }
+            }
+        }
+    }
+    parsed.lines.sort_by(lyric_order);
+    let rubies = parsed.lines.iter().map(|line| {
+        let millis = line.time_sec.map(|sec| (sec * 1000.0).round() as u64);
+        indexed.get_mut(&(millis, line.text.as_str())).and_then(VecDeque::pop_front).unwrap_or_default()
+    }).collect();
+    (parsed, rubies)
+}
+
+fn lyric_order(a: &LyricLine, b: &LyricLine) -> std::cmp::Ordering {
+    match (a.time_sec, b.time_sec) {
+        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    }
+}
+
+fn parse_unsorted(text: &str) -> ParsedLrc {
     let mut out = ParsedLrc::default();
     let mut seen_credits: Vec<(String, String)> = Vec::new();
     let format = detect_three_part_format(text);
@@ -243,13 +294,6 @@ pub fn parse(text: &str) -> ParsedLrc {
     out.lines = kept;
     out.translations = dropped;
 
-    // 按时间排序，没有时间戳的保持原顺序排在最后
-    out.lines.sort_by(|a, b| match (a.time_sec, b.time_sec) {
-        (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
     out
 }
 
@@ -537,6 +581,10 @@ enum CreditLine {
 /// 要求「**标签表里的词** + 冒号 + 内容」的结构：冒号前的整段必须正好是表里的一个标签。
 /// 所以正文里含「作曲」二字的歌词（「作曲家になりたかった」）、碰巧带冒号的歌词
 /// （181 号存量歌词里的「目が開いてく4:30 A.M.」）都不会被误判。
+pub(crate) fn is_credit(body: &str) -> bool {
+    parse_credit(body).is_some()
+}
+
 fn parse_credit(body: &str) -> Option<CreditLine> {
     let colon = body.find([':', '：'])?;
     let label = body[..colon].trim();

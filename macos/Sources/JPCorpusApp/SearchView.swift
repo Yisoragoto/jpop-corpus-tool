@@ -19,7 +19,6 @@ struct SearchView: View {
     @State private var lastSearch: KwicSearchSpec?
     @State private var searchRevision = UUID()
     @State private var resultMode: KwicResultMode = .list
-    @State private var suggestions: [WordFrequency] = []
     @State private var text = ""
     @State private var field: MatchField = .lemma
     @State private var dedup = true
@@ -98,10 +97,6 @@ struct SearchView: View {
             }
         }
         .navigationTitle("检索")
-        .task(id: app.libraryURL) {
-            do { suggestions = try await app.core?.wordFrequency() ?? [] }
-            catch { app.errorMessage = error.localizedDescription }
-        }
         .onChange(of: app.library.version) { _, _ in
             Task { await rerunLastSearch() }
         }
@@ -210,15 +205,18 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("KWIC 把关键词居中对齐，一眼看出它在不同歌里怎么用。")
             Text("选中一条按空格试听那一句；回车或双击跳到那首歌从这一句接着放，右边的歌词跟着走。右键可以连前后文一起听。")
-            if mode == .kwic && !suggestions.isEmpty {
+            if mode == .kwic && !app.searchSuggestions.isEmpty {
                 ScrollView(.horizontal) { HStack(spacing: 6) {
-                    ForEach(suggestions) { suggestion in
+                    ForEach(app.searchSuggestions) { suggestion in
                         Button(suggestion.lemma) { text = suggestion.lemma; Task { await run(text, .lemma) } }
                     }
                 } }
             }
             Text("精度到行：时间戳来自 LRC，没有词级时间。")
                 .foregroundStyle(.secondary)
+        }
+        .task(id: [app.libraryGeneration, app.tracksRevision, app.library.version, mode == .kwic ? 1 : 0]) {
+            if mode == .kwic { await app.refreshSearchSuggestions() }
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

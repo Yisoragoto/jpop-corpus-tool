@@ -4,6 +4,20 @@ import XCTest
 
 final class AppModelTests: XCTestCase {
     @MainActor
+    func testAppearanceIsRestoredAndDefaultsToSystem() throws {
+        let suite = "appearance-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let app = AppModel(defaults: defaults)
+        XCTAssertEqual(app.appearance, .system)
+        for appearance in [AppAppearance.dark, .light, .system] {
+            app.appearance = appearance
+            XCTAssertEqual(AppModel(defaults: defaults).appearance, appearance)
+        }
+    }
+
+    @MainActor
     func testOfflineDictionaryInstallBlocksSwitchAndReleasesAfterSuccessOrFailure() async throws {
         for fail in [false, true] {
             let suite = "offline-install-\(UUID())"

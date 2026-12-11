@@ -398,6 +398,20 @@ fn library_sources_round_trip_through_the_ffi() {
     s.call("runImport", json!({ "tokenize": false })).unwrap();
     assert_eq!(wait(&s, "importProgress")["result"]["imported"], 2);
 
+    // Retain the fixture's imported rows and file stamps, but give them the paths
+    // they would have had on the original machine.
+    let local = jp_import::scan_file_path(&music);
+    let former = if cfg!(windows) { "/Volumes/retired-music" } else { "Z:/retired-music" };
+    {
+        let corpus = s.corpus.lock().unwrap();
+        let conn = corpus.connection();
+        conn.execute("UPDATE songs SET audio_path=replace(audio_path, ?1, ?2)", (&local, former)).unwrap();
+        conn.execute("UPDATE audio_files SET path=replace(path, ?1, ?2)", (&local, former)).unwrap();
+    }
+    assert_eq!(s.call("libraryMissingAudio", json!({})).unwrap().as_array().unwrap().len(), 2);
+    s.call("setAudioRoots", json!({ "roots": [local] })).unwrap();
+    assert_eq!(s.call("libraryMissingAudio", json!({})).unwrap(), json!([]));
+
     let suggested = s.call("librarySourceSuggestions", json!({})).unwrap();
     let folders = suggested["folders"].as_array().unwrap();
     assert_eq!(folders.len(), 1, "{suggested}");
@@ -408,6 +422,9 @@ fn library_sources_round_trip_through_the_ffi() {
     let id = sources[0]["id"].as_i64().unwrap();
     assert_eq!(sources[0]["songs"], 2, "{sources}");
     assert_eq!(sources[0]["present"], true);
+    for track in s.call("tracks", json!({})).unwrap().as_array().unwrap() {
+        assert!(Path::new(track["audioPath"].as_str().unwrap()).is_file(), "{track}");
+    }
     assert_eq!(
         s.call("librarySourceSuggestions", json!({})).unwrap()["folders"].as_array().unwrap().len(),
         0,

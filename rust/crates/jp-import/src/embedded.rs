@@ -20,15 +20,18 @@
 //! （[#61](https://github.com/Yisoragoto/jpop-corpus-tool/issues/61)）。没有扩展名可看，
 //! 所以交给 [`jp_lyric_format::decode`] 按内容判断格式。
 //!
-//! ID3v2 的 `SYLT`（二进制的同步歌词）lofty 不转成文本，这里不读——实际很少见。
+//! ID3v2 的 `SYLT` 和二进制歌词附件也能转换到同一条时间轴。
+
+mod id3;
 
 use std::path::Path;
 
 use lofty::config::ParseOptions;
 use lofty::file::{TaggedFile, TaggedFileExt};
+use lofty::mp4::{AtomData, AtomIdent, Ilst};
 use lofty::picture::{MimeType, PictureType};
 use lofty::probe::Probe;
-use lofty::tag::ItemKey;
+use lofty::tag::{ItemKey, Tag, TagType};
 
 /// 文件里内嵌的一份歌词。
 #[derive(Debug, Clone, PartialEq)]
@@ -48,31 +51,88 @@ pub struct EmbeddedLyrics {
 /// **解析出 0 行的不算**：只有 `[ti:…]` 这类标签、或者只有作词作曲署名的，
 /// 当作没有，让外挂 .lrc 和在线搜还有机会。
 pub fn lyrics_from(tagged: &TaggedFile) -> Option<EmbeddedLyrics> {
+    lyrics_from_audio(tagged, None)
+}
+
+pub(crate) fn lyrics_from_audio(tagged: &TaggedFile, audio: Option<&Path>) -> Option<EmbeddedLyrics> {
     let primary = tagged.primary_tag();
     let rest = tagged.tags().iter().filter(|t| primary.is_none_or(|p| !std::ptr::eq(*t, p)));
+    let mut best = None;
     for tag in primary.into_iter().chain(rest) {
-        for key in [ItemKey::Lyrics, ItemKey::UnsyncLyrics] {
-            let Some(text) = tag.get_string(key) else { continue };
-            if let Some(found) = judge(text) {
-                return Some(found);
+        let text = [ItemKey::Lyrics, ItemKey::UnsyncLyrics].into_iter()
+            .flat_map(|key| tag.get_strings(key)).filter_map(judge);
+        let binary = tag.items().filter(|item| matches!(item.key(), ItemKey::Lyrics | ItemKey::UnsyncLyrics))
+            .filter_map(|item| judge_bytes(item.value().binary()?, None));
+        for candidate in text.chain(binary).chain(mp4_lyrics(tag)).chain(id3::lyrics(tag, audio)) {
+            let (precision, found) = candidate;
+            if best.as_ref().is_none_or(|(current, _)| precision > *current) {
+                best = Some((precision, found));
             }
         }
     }
-    None
+    best.map(|(_, lyrics)| lyrics)
 }
 
-fn judge(text: &str) -> Option<EmbeddedLyrics> {
+fn mp4_lyrics(tag: &Tag) -> Vec<(u8, EmbeddedLyrics)> {
+    if tag.tag_type() != TagType::Mp4Ilst || !tag.has_format_specific_items() {
+        return Vec::new();
+    }
+    let ilst = Ilst::from(tag.clone());
+    let mut lyrics = Vec::new();
+    for atom in &ilst {
+        let is_standard = atom.ident() == &AtomIdent::Fourcc(*b"\xa9lyr");
+        let is_freeform = matches!(atom.ident(), AtomIdent::Freeform { name, .. } if lyric_key(name));
+        if !is_standard && !is_freeform {
+            continue;
+        }
+        lyrics.extend(atom.data().filter_map(|value| match value {
+            AtomData::Unknown { data, .. } => judge_bytes(data, None),
+            AtomData::UTF8(text) | AtomData::UTF16(text) if is_freeform => judge(text),
+            _ => None,
+        }));
+    }
+    lyrics
+}
+
+fn lyric_key(name: &str) -> bool {
+    ["lyrics", "unsyncedlyrics", "syncedlyrics"]
+        .iter()
+        .any(|key| key.eq_ignore_ascii_case(name))
+}
+
+fn judge_bytes(bytes: &[u8], extension: Option<&str>) -> Option<(u8, EmbeddedLyrics)> {
+    if bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let hint = extension.filter(|ext| ["qrc", "krc", "yrc", "ttml", "lys", "lrc", "elrc", "eslrc", "srt"]
+        .iter().any(|known| ext.eq_ignore_ascii_case(known)));
+    let decoded = jp_lyric_format::decode(bytes, hint).ok()?;
+    // A random image/attachment must never be mistaken for lyric text.
+    if hint.is_none() && decoded.format == jp_lyric_format::Format::Text {
+        return None;
+    }
+    from_decoded(decoded)
+}
+
+fn judge(text: &str) -> Option<(u8, EmbeddedLyrics)> {
     // ID3v2 和 MP4 里换行常常是单个 \r（老 iTunes 的写法），`str::lines` 不认它
     let text = text.trim_start_matches('\u{feff}').replace("\r\n", "\n").replace('\r', "\n");
     if text.trim().is_empty() {
         return None;
     }
-    let decoded = decode_text(&text);
+    from_decoded(decode_text(&text))
+}
+
+fn from_decoded(decoded: jp_lyric_format::Decoded) -> Option<(u8, EmbeddedLyrics)> {
     if decoded.parsed.lines.is_empty() {
         return None;
     }
     let synced = decoded.parsed.lines.iter().any(|l| l.time_sec.is_some());
-    Some(EmbeddedLyrics { format: decoded.format.name(), lrc: decoded.lrc, text, synced })
+    let has_words = decoded.parsed.lines.iter().any(|l| !l.words.is_empty());
+    let precision = if has_words { 2 } else { u8::from(synced) };
+    Some((precision, EmbeddedLyrics {
+        format: decoded.format.name(), lrc: decoded.lrc, text: decoded.original, synced,
+    }))
 }
 
 /// 内嵌歌词的文本 → 解析结果。没有扩展名可看，按内容判断格式。
@@ -93,7 +153,7 @@ pub fn read_lyrics(audio: &Path) -> Option<EmbeddedLyrics> {
     let tagged = Probe::open(audio)
         .and_then(|p| p.options(ParseOptions::new().read_cover_art(false)).read())
         .ok()?;
-    lyrics_from(&tagged)
+    lyrics_from_audio(&tagged, Some(audio))
 }
 
 /// 文件里内嵌的一张封面。
@@ -132,6 +192,10 @@ pub fn read_cover(audio: &Path) -> Option<EmbeddedCover> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn judge(text: &str) -> Option<EmbeddedLyrics> {
+        super::judge(text).map(|(_, lyrics)| lyrics)
+    }
 
     #[test]
     fn timestamps_decide_synced_not_the_key_name() {

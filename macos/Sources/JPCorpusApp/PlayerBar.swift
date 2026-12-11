@@ -338,8 +338,10 @@ struct PlayerVolume: View {
 @MainActor
 struct PlayerSpectrum: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.controlActiveState) private var controlActiveState
+
     var body: some View {
-        TimelineView(.animation(minimumInterval: 0.05, paused: !app.player.isPlaying)) { _ in
+        TimelineView(.animation(minimumInterval: 0.05, paused: !app.player.isPlaying || controlActiveState == .inactive)) { _ in
             let values = app.player.spectrum
             Canvas { context, size in
                 let width = size.width / 48

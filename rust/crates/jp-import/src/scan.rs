@@ -350,7 +350,7 @@ pub fn scan_file(path: &Path) -> ScannedTrack {
                 track.track_number = tag.track();
                 track.disc_number = tag.disk();
             }
-            track.embedded_lyrics = crate::embedded::lyrics_from(&tagged);
+            track.embedded_lyrics = crate::embedded::lyrics_from_audio(&tagged, Some(path));
         }
         Err(err) => {
             // 读不出 tag 不等于文件没用——文件名往往就够了

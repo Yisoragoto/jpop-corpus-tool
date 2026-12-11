@@ -8,8 +8,57 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var opening: Bool
+    let restored: Bool
+    private let startupSnapshot: StartupCoverCache.Snapshot?
+    @State private var coverGeneration: Int?
+    @State private var coverPaths: [String] = []
+    @State private var preparedCovers = false
+    @State private var startupCoverPaths: [String] = []
+    @State private var startupDatabase: URL?
+
+    init(opening: Binding<Bool>, restored: Bool, startupSnapshot: StartupCoverCache.Snapshot?) {
+        _opening = opening
+        self.restored = restored
+        self.startupSnapshot = startupSnapshot
+        _startupCoverPaths = State(initialValue: opening.wrappedValue ? startupSnapshot?.paths ?? [] : [])
+        _startupDatabase = State(initialValue: opening.wrappedValue ? startupSnapshot?.database : nil)
+    }
+
+    private var database: URL? {
+        app.libraryURL?.appendingPathComponent(app.databaseName).standardizedFileURL
+    }
+
+    private var coverDatabase: URL? {
+        database ?? (opening && !restored ? startupDatabase : nil)
+    }
+
+    private var visibleCoverPaths: [String] {
+        if coverGeneration == app.libraryGeneration && (preparedCovers || !coverPaths.isEmpty) {
+            return coverPaths
+        }
+        return startupDatabase == coverDatabase ? startupCoverPaths : []
+    }
+
+    private var startupAnimation: Animation? {
+        reduceMotion ? nil : .easeInOut(duration: 0.62)
+    }
+
+    private var showsCoverWall: Bool {
+        app.flowingCoverBackground && !visibleCoverPaths.isEmpty && (opening || (app.section == .home && !app.showStage && !app.visualizations.cloudPresent))
+    }
+
+    private var splashCanFade: Bool {
+        restored && (reduceMotion || app.client == nil || !app.flowingCoverBackground || showsCoverWall || preparedCovers)
+    }
     /// 主窗口处在（或正要进入）全屏
     @State private var fullScreen = false
+    @State private var splitWidth: CGFloat = 0
+
+    private var lyricsMinimumWidth: CGFloat {
+        min(420, max(280, splitWidth * 0.18))
+    }
 
     var body: some View {
         @Bindable var app = app
@@ -18,66 +67,158 @@ struct ContentView: View {
                 WelcomeView()
             } else {
                 AppShell {
-                    Group {
-                        switch app.section {
-                        case .home: HomeView()
-                        case .search: SearchView()
-                        case .library: LibraryView()
-                        case .analysis: AnalysisView()
-                        case .dictionaries: DictionaryView()
-                        case .scrape: ScrapeView()
-                        case .importer: ImportView()
-                        case .settings: SettingsView(embedded: true)
-                        case .anki: AnkiView()
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .safeAreaInset(edge: .top) {
-                        MediaHealthBanner()
-                        if let notice = app.notice {
-                            HStack { Text(notice).font(.app(.callout)); Spacer(); Button { app.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless) }.padding(10).glassCard().padding(.horizontal,12)
-                        }
-                    }
-                    // 播放条是浮在正文下方的一张玻璃卡片。只挂在正文这一栏：
-                    // 挂在整个分栏视图上时，各栏不会给它让位，卡片会盖住侧栏底部和正文最后几行
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        PlayerBar()
-                            .onPreferenceChange(PlayerBarHeightKey.self) { height in
-                                if SmokeRun.isEnabled { SmokeRun.playerBarHeight = height }
+                    // A right-hand split keeps native window inspector collapse animations out of playback layout.
+                    HSplitView {
+                        Group {
+                            switch app.section {
+                            case .home: HomeView()
+                            case .search: SearchView()
+                            case .library: LibraryView()
+                            case .analysis: AnalysisView()
+                            case .dictionaries: DictionaryView()
+                            case .scrape: ScrapeView()
+                            case .importer: ImportView()
+                            case .settings: SettingsView(embedded: true)
+                            case .anki: AnkiView()
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 10)
-                            .padding(.top, 4)
-                    }
-                    // 词云页由 AppShell 在正文后面铺照片底，这层毛玻璃在正文里面，会盖住它，所以词云页不画
-                    .background {
-                        if !CloudBackdropStore.coversPage(app) { GlassBackground(material: .underWindowBackground).ignoresSafeArea() }
-                    }
-                    .inspector(isPresented: $app.showLyrics) {
-                        LyricsPanel()
-                            .inspectorColumnWidth(min: 280, ideal: 340, max: 520)
-                    }
-                    .toolbarBackground(.hidden, for: .windowToolbar)
-                    .sheet(isPresented: $app.showQuickSearch) {
-                        QuickSearchView()
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button {
-                                app.showLyrics.toggle()
-                            } label: {
-                                Label("歌词", systemImage: "quote.bubble")
-                            }
-                            .help("显示 / 隐藏歌词面板（⌘Y）")
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .safeAreaInset(edge: .top) {
+                            MediaHealthBanner()
+                            if let notice = app.notice {
+                                HStack { Text(notice).font(.app(.callout)); Spacer(); Button { app.notice = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless) }.padding(10).glassCard().padding(.horizontal,12)
+                            }
+                        }
+                        // 播放条是浮在正文下方的一张玻璃卡片。只挂在正文这一栏：
+                        // 挂在整个分栏视图上时，各栏不会给它让位，卡片会盖住侧栏底部和正文最后几行
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            PlayerBar()
+                                .onPreferenceChange(PlayerBarHeightKey.self) { height in
+                                    if SmokeRun.isEnabled { SmokeRun.playerBarHeight = height }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 10)
+                                .padding(.top, 4)
+                        }
+                        // 词云页由 AppShell 在正文后面铺照片底，这层毛玻璃在正文里面，会盖住它，所以词云页不画
+                        .background {
+                            if !showsCoverWall && !CloudBackdropStore.coversPage(app) {
+                                GlassBackground(material: .underWindowBackground).ignoresSafeArea()
+                            }
+                        }
+                        .toolbarBackground(.hidden, for: .windowToolbar)
+                        .sheet(isPresented: $app.showQuickSearch) {
+                            QuickSearchView()
+                        }
+                        .toolbar {
+                            ToolbarItem(placement: .primaryAction) {
+                                Button {
+                                    app.showLyrics.toggle()
+                                } label: {
+                                    Label("歌词", systemImage: "quote.bubble")
+                                }
+                                .help("显示 / 隐藏歌词面板（⌘Y）")
+                            }
+                        }
+                        if app.showLyrics && !app.showStage && !app.visualizations.cloudPresent {
+                            LyricsPanel()
+                                .frame(minWidth: lyricsMinimumWidth, idealWidth: max(340, lyricsMinimumWidth + 40),
+                                       maxWidth: 520, maxHeight: .infinity)
+                        }
+                    }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { splitWidth = $0 }
+                }
+                .background {
+                    if !showsCoverWall { GlassBackground(material: .sidebar).ignoresSafeArea() }
+                }
+            }
+        }
+        .opacity(opening ? 0 : 1)
+        .offset(y: opening && !reduceMotion ? 8 : 0)
+        .animation(startupAnimation, value: opening)
+        .allowsHitTesting(!opening)
+        .accessibilityHidden(opening)
+        .background {
+            ZStack {
+                Color(white: 0.08).opacity(opening ? 1 : 0)
+                if app.flowingCoverBackground && !visibleCoverPaths.isEmpty {
+                    let seed = startupSnapshot?.database == coverDatabase ? startupSnapshot?.images : nil
+                    FlowingCoverBackground(paths: visibleCoverPaths, active: showsCoverWall, initialImages: seed ?? [:])
+                        .id(coverDatabase)
+                }
+            }
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .animation(startupAnimation, value: opening)
+            .animation(opening && !reduceMotion ? .easeOut(duration: 0.28) : nil, value: showsCoverWall)
+        }
+        .overlay {
+            if opening {
+                HStack(spacing: 18) {
+                    Image(systemName: "music.quarternote.3")
+                        .font(.appSystem(size: 42, weight: .light))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("JPOP Corpus").font(.app(.largeTitle).weight(.semibold))
+                        Text("正在打开语料库…").foregroundStyle(.white.opacity(0.8))
                     }
                 }
-                .glass(.sidebar)
+                .padding(22)
+                .foregroundStyle(.white)
+                .background(.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 16))
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .offset(y: -8)))
             }
+        }
+        .animation(startupAnimation, value: opening)
+        .task {
+            guard opening, startupCoverPaths.isEmpty, app.flowingCoverBackground, let saved = app.databaseToRestore?.standardizedFileURL else { return }
+            startupDatabase = saved
+            await CoverWallArtwork.load(paths: app.startupCoverPaths(for: saved), resolve: { $0 }) { paths, _ in
+                guard opening, !preparedCovers, database == nil || database == saved else { return }
+                startupCoverPaths = paths
+            }
+        }
+        .task(id: [app.libraryGeneration, app.tracksRevision, app.flowingCoverBackground ? 1 : 0,
+                   app.section == .home ? 1 : 0]) {
+            guard app.flowingCoverBackground, app.section == .home, let client = app.client else { return }
+            let generation = app.libraryGeneration
+            if coverGeneration != generation {
+                coverGeneration = generation
+                coverPaths = []
+                preparedCovers = false
+            }
+            guard let database else { return }
+            await CoverWallArtwork.load(paths: app.tracks.map(\.coverPath),
+                                        resolve: { try? await client.resolveMedia($0) }) { paths, complete in
+                if complete || paths.count > visibleCoverPaths.count { coverPaths = paths }
+                if complete {
+                    preparedCovers = true
+                    startupCoverPaths = []
+                    // Keep a small runway for the next launch. The active catalog includes every valid cover.
+                    app.saveStartupCoverPaths(Array(paths.prefix(24)), for: database)
+                }
+            }
+            guard !Task.isCancelled, coverGeneration == generation, preparedCovers else { return }
+            await StartupCoverCache.refresh(for: database, using: coverPaths)
+        }
+        .task(id: restored) {
+            guard restored, opening else { return }
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled else { return }
+            finishOpening()
+        }
+        .task(id: splashCanFade) {
+            guard opening, splashCanFade else { return }
+            if !reduceMotion { try? await Task.sleep(for: .milliseconds(showsCoverWall ? 520 : 160)) }
+            guard !Task.isCancelled else { return }
+            finishOpening()
         }
         .modifier(LibraryPickerHost())
         .background(GlassWindowConfigurator())
-        .background(WindowReader { MainWindow.window = $0 })
+        .background(WindowReader { window in
+            MainWindow.window = window
+            fullScreen = window?.styleMask.contains(.fullScreen) == true
+        })
         .onAppear { MainWindow.open = openWindow }
         .background(PlaybackKeyboard(app: app))
         .background(UpdatePresentation())
@@ -105,7 +246,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
             if (note.object as? NSWindow) === MainWindow.window { fullScreen = true }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willExitFullScreenNotification)) { note in
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
+            if (note.object as? NSWindow) === MainWindow.window { fullScreen = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
             if (note.object as? NSWindow) === MainWindow.window { fullScreen = false }
         }
         .animation(.easeInOut(duration: 0.25), value: app.showStage)
@@ -124,6 +268,11 @@ struct ContentView: View {
             Text(app.errorMessage ?? "")
         }
     }
+    private func finishOpening() {
+        guard opening else { return }
+        opening = false
+    }
+
 }
 
 /// 还没有库的时候

@@ -136,7 +136,7 @@ public final class CorpusClient: @unchecked Sendable {
     // ── 常用方法（名字和 Tauri 客户端的 api.ts 对齐）──
 
     public func tracks() async throws -> [Track] {
-        try await perform { try $0.call("tracks") }
+        try await perform { try $0.call("tracks", ["limit": AnyEncodable(-1)]) }
     }
 
     public func track(_ songId: String) async throws -> Track? {

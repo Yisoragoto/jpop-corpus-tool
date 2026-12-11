@@ -5,8 +5,16 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$here"
-swift build -c release --product JPCorpus
-bin="$(swift build -c release --show-bin-path)/JPCorpus"
+build_args=(-c release)
+if [[ "${1:-}" == "universal" ]]; then
+  export JP_FFI_LIB_DIR="$here/../rust/target/universal-release"
+  build_args+=(--arch arm64 --arch x86_64)
+fi
+swift build "${build_args[@]}" --product JPCorpus
+bin="$(swift build "${build_args[@]}" --show-bin-path)/JPCorpus"
+if [[ "${1:-}" == "universal" ]]; then
+  lipo "$bin" -verify_arch arm64 x86_64
+fi
 app="$here/build/JPOP Corpus.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

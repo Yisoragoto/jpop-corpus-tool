@@ -9,6 +9,20 @@ import SwiftUI
 @MainActor
 struct LoopAdjustBar: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var drag: EdgeDrag?
+
+    private struct EdgeDrag {
+        let region: LoopRegion
+        let start: Bool
+        var seconds: Double
+    }
+
+    // Match the adjustment and minimum duration enforced by jp-corpus.
+    private static let maxAdjustment = 10.0
+    private static let minimumDuration = 0.3
+    private static let handleWidth: CGFloat = 16
+
     private static let steps = [-PlayerModel.coarseLoopStepMs, -PlayerModel.fineLoopStepMs,
                                 PlayerModel.fineLoopStepMs, PlayerModel.coarseLoopStepMs]
 
@@ -29,6 +43,7 @@ struct LoopAdjustBar: View {
                         .buttonStyle(.link)
                         .help("⌘L")
                 }
+                trimRail(region: region, duration: player.duration)
                 edge(start: true, region: region)
                 edge(start: false, region: region)
                 HStack(spacing: 12) {
@@ -44,14 +59,86 @@ struct LoopAdjustBar: View {
                 .font(.app(.caption))
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.quaternary.opacity(0.6)))
+            .background(
+                colorScheme == .dark ? Color(white: 0.13) : Color(white: 0.96),
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .onChange(of: region) { drag = nil }
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Text("循环区间"))
         }
     }
 
+    private func trimRail(region: LoopRegion, duration: Double) -> some View {
+        let lower = max(0, region.baseStartSec - Self.maxAdjustment)
+        let upper = min(region.baseEndSec + Self.maxAdjustment,
+                        duration > 0 ? duration : .infinity)
+        let span = max(Self.minimumDuration, upper - lower)
+        return GeometryReader { geometry in
+            let width = max(1, geometry.size.width - 2 * Self.handleWidth)
+            let start = offset(for: displayTime(start: true, region: region), lower: lower, span: span, width: width)
+            let end = offset(for: displayTime(start: false, region: region), lower: lower, span: span, width: width)
+            ZStack(alignment: .leading) {
+                Capsule().fill(.secondary.opacity(0.35)).frame(width: width, height: 4)
+                    .offset(x: Self.handleWidth)
+                Capsule().fill(.tint).frame(width: max(0, end - start), height: 4)
+                    .offset(x: start + Self.handleWidth)
+                trimHandle(start: true, region: region, offset: start, secondsPerPoint: span / width, upper: upper)
+                trimHandle(start: false, region: region, offset: end + Self.handleWidth, secondsPerPoint: span / width, upper: upper)
+            }
+            .frame(maxHeight: .infinity)
+        }
+        .frame(height: 26)
+    }
+
+    private func offset(for seconds: Double, lower: Double, span: Double, width: CGFloat) -> CGFloat {
+        width * min(1, max(0, (seconds - lower) / span))
+    }
+
+    private func displayTime(start: Bool, region: LoopRegion) -> Double {
+        if let drag, drag.start == start, drag.region == region { return drag.seconds }
+        return start ? region.startSec : region.endSec
+    }
+
+    private func trimHandle(start: Bool, region: LoopRegion, offset: CGFloat,
+                            secondsPerPoint: Double, upper: Double) -> some View {
+        let origin = start ? region.startSec : region.endSec
+        let base = start ? region.baseStartSec : region.baseEndSec
+        let lowerBound = max(base - Self.maxAdjustment, start ? 0 : region.startSec + Self.minimumDuration)
+        let upperBound = min(base + Self.maxAdjustment, start ? region.endSec - Self.minimumDuration : upper)
+        let label = Text(start ? "起点" : "终点")
+        return Image(systemName: start ? "chevron.left" : "chevron.right")
+            .font(.system(size: 8, weight: .bold))
+            .foregroundStyle(.primary)
+            .frame(width: Self.handleWidth, height: 24)
+            .background(.background, in: RoundedRectangle(cornerRadius: 4))
+            .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(Color.accentColor, lineWidth: 1) }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    guard lowerBound <= upperBound else { return }
+                    let seconds = origin + value.translation.width * secondsPerPoint
+                    drag = EdgeDrag(region: region, start: start,
+                                    seconds: min(upperBound, max(lowerBound, seconds)))
+                }
+                .onEnded { _ in
+                    guard let drag, drag.region == region, drag.start == start else { return }
+                    self.drag = nil
+                    let delta = Int(((drag.seconds - base) * 1000).rounded())
+                    let previous = start ? region.startDeltaMs : region.endDeltaMs
+                    guard delta != previous else { return }
+                    Task {
+                        if start { await app.player.nudgeLoop(startMs: delta - previous, matching: region) }
+                        else { await app.player.nudgeLoop(endMs: delta - previous, matching: region) }
+                    }
+                })
+            .offset(x: offset)
+            .accessibilityHidden(true)
+            .help(label)
+    }
+
     private func edge(start: Bool, region: LoopRegion) -> some View {
-        let sec = start ? region.startSec : region.endSec
+        let sec = displayTime(start: start, region: region)
         let delta = start ? region.startDeltaMs : region.endDeltaMs
         let keys = start ? "[ ]" : "⇧[ ]"
         return HStack(spacing: 4) {

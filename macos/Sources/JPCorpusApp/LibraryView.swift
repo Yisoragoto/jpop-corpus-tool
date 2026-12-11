@@ -43,7 +43,7 @@ private struct LibraryRoot: View {
     var body: some View {
         Group {
             switch app.libraryMode {
-            case .songs: SongTable(filter: filter)
+            case .songs: SongTable(filter: filter).id(app.libraryGeneration)
             case .albums: AlbumGrid(filter: filter)
             case .artists: LibraryArtistBrowser(filter: filter)
             case .graph: GraphView()
@@ -105,19 +105,24 @@ private struct SongTable: View {
     @State private var descending = false
     @State private var lyricsOnly = false
 
-    private var rows: [Track] {
-        let needle = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = app.tracks.filter { track in
-            (!lyricsOnly || track.lineCount > 0) && (needle.isEmpty
-                || track.title.localizedCaseInsensitiveContains(needle)
-                || track.artist.localizedCaseInsensitiveContains(needle)
-                || track.album.localizedCaseInsensitiveContains(needle))
-        }
-        return sort.sorted(base, descending: descending)
+    @State private var rows: [Track]?
+
+    private struct Query: Equatable, Sendable {
+        let revision: Int
+        let needle: String
+        let sort: LibrarySongSort
+        let descending: Bool
+        let lyricsOnly: Bool
+    }
+
+    private var query: Query {
+        Query(revision: app.tracksRevision, needle: filter.trimmingCharacters(in: .whitespacesAndNewlines),
+              sort: sort, descending: descending, lyricsOnly: lyricsOnly)
     }
 
     var body: some View {
-        let songs = rows
+        let songs = rows ?? []
+        let query = query
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 LibraryHero(title: "歌曲", kind: "资料库", subtitle: "\(app.tracks.count) 首",
@@ -133,11 +138,38 @@ private struct SongTable: View {
                     Text("\(songs.count) 首").font(.app(.caption)).foregroundStyle(.secondary)
                 }.padding(.horizontal, 28)
                 LibrarySongSortChips(sort: $sort, descending: $descending).padding(.horizontal, 28)
-                if songs.isEmpty {
+                if rows == nil {
+                    ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+                } else if songs.isEmpty {
                     ContentUnavailableView(filter.isEmpty && !lyricsOnly ? "曲库是空的，先去「导入」" : "没有匹配的歌", systemImage: "music.note")
                 } else { TrackList(tracks: songs, showArtist: true).padding(.horizontal, 28) }
             }.padding(.bottom, 28)
-        }.clearScrollBackground()
+        }
+        .clearScrollBackground()
+        .task(id: query) {
+            do {
+                if !query.needle.isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+                let result = try await Self.filterTracks(app.tracks, using: query)
+                try Task.checkCancellation()
+                rows = result
+            } catch {
+                // SwiftUI cancels the previous search when the input changes.
+            }
+        }
+    }
+
+    private nonisolated static func filterTracks(_ tracks: [Track], using query: Query) async throws -> [Track] {
+        try Task.checkCancellation()
+        let filtered = tracks.filter { track in
+            (!query.lyricsOnly || track.lineCount > 0) && (query.needle.isEmpty
+                || track.title.localizedCaseInsensitiveContains(query.needle)
+                || track.artist.localizedCaseInsensitiveContains(query.needle)
+                || track.album.localizedCaseInsensitiveContains(query.needle))
+        }
+        try Task.checkCancellation()
+        let sorted = query.sort.sorted(filtered, descending: query.descending)
+        try Task.checkCancellation()
+        return sorted
     }
 }
 

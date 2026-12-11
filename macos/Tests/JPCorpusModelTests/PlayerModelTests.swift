@@ -605,7 +605,8 @@ extension PlayerModelTests {
         await player.nudgeLoop(startMs: -100)
         XCTAssertEqual(player.loop?.startSec, 1.9); XCTAssertEqual(engine.seeks.last, 1.9, "挪了起点就从新起点放")
         let seeks = engine.seeks.count
-        await player.nudgeLoop(endMs: 500)
+        let trimRegion = try XCTUnwrap(player.loopRegion)
+        await player.nudgeLoop(endMs: 500, matching: trimRegion)
         XCTAssertEqual(player.loop?.endSec, 5.1); XCTAssertEqual(player.loopRegion?.endDeltaMs, 500)
         XCTAssertEqual(engine.seeks.count, seeks, "只挪终点不跳")
 
@@ -613,6 +614,8 @@ extension PlayerModelTests {
         await player.extendLoop(before: false)
         XCTAssertEqual(player.loopedLines, [1, 2]); XCTAssertEqual(player.loopLineCount, 2)
         XCTAssertEqual(engine.seeks.count, seeks, "往后加一行不跳")
+        await player.nudgeLoop(endMs: -500, matching: trimRegion)
+        XCTAssertEqual(player.loop?.endSec, 7.5)
         XCTAssertNil(player.lastError)
 
         await player.toggleLoop(2)

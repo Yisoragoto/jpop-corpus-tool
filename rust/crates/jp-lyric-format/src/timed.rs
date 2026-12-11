@@ -518,6 +518,7 @@ fn prefix_line(body: &str, line: Clock, format: PrefixFormat) -> Result<TimedLin
 fn parse_prefix(text: &str, format: PrefixFormat) -> Result<TimedLyrics> {
     check_input(text)?;
     let mut offset = None;
+    let mut kana = None;
     let mut lines = Vec::new();
     for (index, raw) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let raw = raw.trim_start();
@@ -525,6 +526,9 @@ fn parse_prefix(text: &str, format: PrefixFormat) -> Result<TimedLyrics> {
             continue;
         }
         if let Some((key, value)) = metadata(raw) {
+            if key.eq_ignore_ascii_case("kana") {
+                kana.get_or_insert(value);
+            }
             record_offset(key, value, &mut offset)?;
             continue;
         }
@@ -544,6 +548,7 @@ fn parse_prefix(text: &str, format: PrefixFormat) -> Result<TimedLyrics> {
             lines.push(line);
         }
     }
+    crate::kana::attach(kana, &mut lines);
     complete(lines, offset.unwrap_or(0))
 }
 
@@ -720,12 +725,16 @@ const BOM: char = '\u{feff}';
 fn parse_qrc_content(content: &str) -> Result<TimedLyrics> {
     let mut rest = content.trim_start_matches(BOM).trim_start();
     let mut offset = None;
+    let mut kana = None;
     let mut lines = Vec::new();
     while !rest.trim().is_empty() {
         rest = rest.trim_start();
         if let Some(end) = rest.find(']')
             && let Some((key, value)) = metadata(&rest[..=end])
         {
+            if key.eq_ignore_ascii_case("kana") {
+                kana.get_or_insert(value);
+            }
             record_offset(key, value, &mut offset)?;
             rest = &rest[end + 1..];
             continue;
@@ -745,6 +754,7 @@ fn parse_qrc_content(content: &str) -> Result<TimedLyrics> {
         }
         rest = &body[next..];
     }
+    crate::kana::attach(kana, &mut lines);
     complete(lines, offset.unwrap_or(0))
 }
 
@@ -793,6 +803,7 @@ fn paren_words(row: &str) -> Result<(String, Vec<TimedWord>)> {
 pub fn parse_lys(text: &str) -> Result<TimedLyrics> {
     check_input(text)?;
     let mut offset = None;
+    let mut kana = None;
     let mut lines = Vec::new();
     for (index, raw) in text.trim_start_matches(BOM).lines().enumerate() {
         let raw = raw.trim();
@@ -800,6 +811,9 @@ pub fn parse_lys(text: &str) -> Result<TimedLyrics> {
             continue;
         }
         if let Some((key, value)) = metadata(raw) {
+            if key.eq_ignore_ascii_case("kana") {
+                kana.get_or_insert(value);
+            }
             record_offset(key, value, &mut offset)?;
             continue;
         }
@@ -826,6 +840,7 @@ pub fn parse_lys(text: &str) -> Result<TimedLyrics> {
             lines.push(line);
         }
     }
+    crate::kana::attach(kana, &mut lines);
     complete(lines, offset.unwrap_or(0))
 }
 

@@ -63,7 +63,7 @@
 | 系统 | 文件 | 说明 |
 |---|---|---|
 | Windows 10/11 | `JPOP.Corpus.Tool_x.y.z_x64-setup.exe`（推荐）或 `.msi` | 需要 WebView2 运行时，系统一般已自带，安装程序也会按需引导 |
-| macOS 14+（Apple Silicon） | `JPOP.Corpus.Tool_x.y.z_macOS_arm64.dmg` | 打开后把 `JPOP Corpus` 拖进「应用程序」 |
+| macOS 14+（Apple Silicon 或 Intel） | `JPOP.Corpus.Tool_x.y.z_macOS_universal.dmg` | 打开后把 `JPOP Corpus` 拖进「应用程序」。旧版 `macOS_arm64` 包仅适用于 Apple Silicon |
 
 **macOS 第一次打开**：安装包没有经过 Apple 签名和公证，第一次双击会被拦下。去「系统设置 → 隐私与安全性」，
 在下面找到这个应用，点「仍要打开」；或者在终端里执行一次：
@@ -125,8 +125,9 @@ Releases 取，校验 SHA-256 之后直接覆盖安装（不用先卸载旧版�
 
 导入时会读音频旁边的同名歌词文件和音频里内嵌的歌词。同名文件按 `.ttml` > `.qrc` / `.yrc` / `.krc` / `.lys` > `.lrc` > `.srt` > `.txt`
 挑一份当原文，其余的在「歌词来源」里能换，带语言后缀的（`歌名.zh.lrc`）算译文。
-内嵌歌词不一定是 LRC，QRC、YRC、扩展 LRC、TTML 都会按内容认出来，逐字时间都保留。
-TTML 里用 `tts:ruby` 标的振假名不进正文；Apple Music TTML 自带的翻译会成为译文（罗马音不要）。
+内嵌文本按内容识别 QRC、YRC、KRC、Lyricify Syllable（LYS）、Lyrics A2、ESLyric 和 TTML，
+也能读取普通 LRC、SRT 和纯文本。MP3 的 ID3 `SYLT` 也可导入。
+可对齐的 `[kana:…]` 和 TTML ruby 会用作来源振假名。Apple Music TTML 自带的翻译会成为译文。
 
 扩展 LRC 指两种写法，都认：
 

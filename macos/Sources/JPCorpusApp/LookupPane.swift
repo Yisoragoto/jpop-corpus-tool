@@ -26,6 +26,10 @@ enum MineDefaults {
     static let mainDictionary = "mine.mainDictionary"
 }
 
+enum LookupPreferences {
+    static let twoColumns = "dict.twoColumns"
+}
+
 /// 查词结果（语料库目录里的 Yomitan 词典库 dictionaries.db，和 Windows 版同一份、同一套查法）。
 /// 每个词条右边一个「制卡」：Anki 开着就直接加进去，已经有卡的显示「已有」
 @MainActor
@@ -35,6 +39,7 @@ struct LookupPane: View {
     /// false：内容按实际高度全部展开，由外面的页面滚动（词典页）。弹出的小面板里仍然自己滚
     var scrolls = true
     let close: () -> Void
+    @AppStorage(LookupPreferences.twoColumns) private var twoColumns = false
     @AppStorage("dict.collapsed") private var collapsedJSON = "[]"
     private var collapsed: Set<String> { Set((try? JSONDecoder().decode([String].self, from: Data(collapsedJSON.utf8))) ?? []) }
     @State private var result: LookupText?
@@ -183,17 +188,77 @@ struct LookupPane: View {
             if let message = outcome[key] {
                 Text(message).font(.app(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            ForEach(Array(entry.definitions.enumerated()), id: \.offset) { _, d in
-                VStack(alignment: .leading, spacing: 2) {
-                    Button {
-                        var names = collapsed
-                        if names.contains(d.dictionary) { names.remove(d.dictionary) } else { names.insert(d.dictionary) }
-                        if let data = try? JSONEncoder().encode(names.sorted()) { collapsedJSON = String(decoding: data, as: UTF8.self) }
-                    } label: { Label(d.dictionary, systemImage: collapsed.contains(d.dictionary) ? "chevron.right" : "chevron.down").font(.app(.caption2)) }.buttonStyle(.plain)
-                    if !collapsed.contains(d.dictionary), let core = app.core { DictionaryDefinitionView(definition: d, client: core) }
+            dictionaryCards(entry.definitions)
+        }
+    }
+
+    private func dictionaryCards(_ definitions: [LookupDefinition]) -> some View {
+        let groups = dictionaryGroups(definitions)
+        let columnCount = min(groups.count, twoColumns ? 2 : 1)
+        return HStack(alignment: .top, spacing: 8) {
+            ForEach(0..<columnCount, id: \.self) { column in
+                VStack(alignment: .leading, spacing: 8) {
+                    let columnGroups = stride(from: column, to: groups.count, by: columnCount).map { groups[$0] }
+                    ForEach(columnGroups, id: \.name) { group in
+                        dictionaryCard(group.name, definitions: group.definitions)
+                    }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
             }
         }
+    }
+
+    private func dictionaryGroups(_ definitions: [LookupDefinition]) -> [(name: String, definitions: [LookupDefinition])] {
+        var groups = Dictionary(grouping: definitions, by: \.dictionary)
+        return definitions.compactMap { definition in
+            let name = definition.dictionary
+            return groups.removeValue(forKey: name).map { (name, $0) }
+        }
+    }
+
+    private func dictionaryCard(_ name: String, definitions: [LookupDefinition]) -> some View {
+        let isCollapsed = collapsed.contains(name)
+        let shape = RoundedRectangle(cornerRadius: 8)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                var names = collapsed
+                if isCollapsed { names.remove(name) } else { names.insert(name) }
+                if let data = try? JSONEncoder().encode(names.sorted()) {
+                    collapsedJSON = String(decoding: data, as: UTF8.self)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                        .font(.app(.caption2).weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                        .accessibilityHidden(true)
+                    Text(verbatim: name)
+                        .font(.app(.caption).weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(.quaternary)
+            .accessibilityValue(isCollapsed ? Text("已折叠") : Text("已展开"))
+
+            if !isCollapsed, let core = app.core {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(definitions.enumerated()), id: \.offset) { _, definition in
+                        DictionaryDefinitionView(definition: definition, client: core)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+            }
+        }
+        .background(Color.primary.opacity(0.04), in: shape)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.quaternary).allowsHitTesting(false) }
     }
 
     @ViewBuilder

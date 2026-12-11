@@ -13,9 +13,12 @@ struct LyricsTimingEditor: View {
 
     private var ready: Bool { app.player.track?.id == model.songId }
     private var duration: Double? { ready ? app.player.track?.durationSec : nil }
-    private var statuses: [TimingLineStatus] { model.timing.indices.map { Karaoke.lineStatus(model.timing, $0, duration) } }
     private var current: TimingDraftUnit? { model.validCursor ? model.timing[model.selectedLine].units[model.selectedUnit] : nil }
     var body: some View {
+        // Row layout can re-evaluate individual closures. Share one status snapshot.
+        let timing = model.timing
+        let duration = duration
+        let statuses = timing.indices.map { Karaoke.lineStatus(timing, $0, duration) }
         VStack(alignment: .leading, spacing: 10) {
             ScrollView(.horizontal) { HStack {
                 Button(ready && app.player.isPlaying ? "暂停" : "播放本首") { toggle() }
@@ -33,12 +36,13 @@ struct LyricsTimingEditor: View {
                 Button("撤销") { model.undo() }.disabled(!model.canUndo)
                 Button("重做") { model.redo() }.disabled(!model.canRedo)
             } }.frame(height: 34)
-            Text("\(statuses.filter { $0.status == "done" }.count) / \(model.timing.filter { !$0.units.isEmpty }.count) 行已逐字")
+            Text("\(statuses.filter { $0.status == "done" }.count) / \(timing.filter { !$0.units.isEmpty }.count) 行已逐字")
                 .font(.app(.caption)).foregroundStyle(.secondary)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(model.timing.enumerated()), id: \.offset) { li, line in
+                        ForEach(Array(timing.enumerated()), id: \.offset) { li, line in
+                            let status = statuses[li]
                             HStack(alignment: .top) {
                                 Button {
                                     select(line: li, unit: 0); replay(li)
@@ -58,9 +62,9 @@ struct LyricsTimingEditor: View {
                                         }
                                     }
                                 }
-                                Text(statusLabel(statuses[li].status))
-                                    .font(.app(.caption)).foregroundStyle(statuses[li].status == "error" ? Color.orange : Color.secondary)
-                                    .help(reasonLabel(statuses[li].reason))
+                                Text(statusLabel(status.status))
+                                    .font(.app(.caption)).foregroundStyle(status.status == "error" ? Color.orange : Color.secondary)
+                                    .help(reasonLabel(status.reason))
                                     .frame(width: 65)
                             }
                             .padding(6)

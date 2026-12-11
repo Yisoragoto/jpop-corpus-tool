@@ -190,6 +190,7 @@ export const backendEn: Record<string, string> = {
   "debug 构建编号无效，不能安装": "Invalid debug build ID; installation refused",
   "debug 缺少有效的 SHA-256，不能安装": "The debug SHA-256 is missing or invalid; installation refused",
   "debug 清单里的安装包大小无效": "Invalid installer size in the debug manifest",
+  "此版本没有适用于当前 Mac 架构的安装包": "This release has no installer for this Mac architecture",
   "debug 清单版本与安装包文件名不一致": "The debug manifest version does not match the installer filename",
   "debug 发布缺少清单指定的唯一安装包": "The debug release needs exactly one installer matching the manifest",
   "debug 安装包缺少下载地址": "The debug installer has no download URL",
