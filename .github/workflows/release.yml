@@ -198,12 +198,14 @@ jobs:
           if [ "$CHANNEL" = debug ]; then file="JPOP.Corpus.Tool_${version}-debug_macOS_universal.dmg"
           else file="JPOP.Corpus.Tool_${version}_macOS_universal.dmg"; fi
           stage="$RUNNER_TEMP/dmg"
+          rm -rf "$stage"
           mkdir -p "$stage" release-assets
           cp -R "macos/build/JPOP Corpus.app" "$stage/"
           lipo "$stage/JPOP Corpus.app/Contents/MacOS/JPCorpus" -verify_arch arm64 x86_64
           codesign --verify --deep --strict "$stage/JPOP Corpus.app"
           ln -s /Applications "$stage/Applications"
-          hdiutil create -volname "JPOP Corpus" -srcfolder "$stage" -ov -format UDZO "release-assets/$file"
+          stage_mb="$(du -sm "$stage" | awk '{print $1}')"
+          hdiutil create -volname "JPOP Corpus" -srcfolder "$stage" -size "$((stage_mb + 40))m" -ov -format ULFO "release-assets/$file"
           if [ "$CHANNEL" = debug ]; then
             python3 - "$version" "$file" <<'PY'
           import hashlib, json, os, sys

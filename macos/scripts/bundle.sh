@@ -19,6 +19,7 @@ app="$here/build/JPOP Corpus.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/JPCorpus"
+strip -x "$app/Contents/MacOS/JPCorpus"
 # 与 Windows 包共用版本源。
 version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' ../rust/crates/jp-app/Cargo.toml | head -1)"
 test -n "$version"
