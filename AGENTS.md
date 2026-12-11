@@ -1,3 +1,28 @@
+# Windows Dev workspace
+
+- Use `D:/jp_corpus/worktrees/windows-dev` (branch `dev/windows`) for Windows
+  development on this machine. The installed app and the macOS VM workspace are
+  separate from this checkout.
+- Open the **JPOP Corpus Tool Dev** desktop shortcut or run
+  `pwsh -ExecutionPolicy Bypass -File scripts/Start-WindowsDev.ps1` here.
+  The launcher opens the existing executable and runs Vite in the background.
+  Leave Dev running so Vite applies React and CSS changes as files are saved.
+  For changes to the startup sequence, reload the WebView or reopen Dev to see it
+  from the beginning.
+- After a Rust or Tauri configuration change, close Dev and run
+  `pwsh -ExecutionPolicy Bypass -File scripts/Start-WindowsDev.ps1 -Build`
+  to update the executable. This explicit build uses the bounded, no-dialog
+  compiler preflight in `scripts/Invoke-Rust.ps1`. Use one build at a time
+  and diagnose compiler startup failures before another build.
+- Dev uses port 5178 and keeps its library, settings, WebView2 profile and Cargo
+  output under the ignored `.windows-dev/` directory. Use an empty dev library
+  or a snapshot at `.windows-dev/library`. Preserve the snapshot across source
+  updates. For UI-only work, `scripts/Start-WindowsDev.ps1 -Browser` serves
+  `http://127.0.0.1:5178/dev-mock.html` without compiling Rust. Close the desktop
+  session before starting this preview because they use the same port.
+- After each Windows change, bring the Dev session up to date and verify the
+  affected behavior there. Record any step blocked by a build failure.
+
 # Local validation
 
 - On this Windows machine, direct compiler launches previously produced repeated
