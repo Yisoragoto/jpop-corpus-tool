@@ -302,9 +302,6 @@ fn local_fallback(
     before: &timed::Snapshot,
     analyzer: Option<&jp_tokenizer::Analyzer>,
 ) -> Result<Option<(Attached, bool)>> {
-    if before.line_count() > 0 {
-        return Ok(None);
-    }
     let audio: String = conn.query_row(
         "SELECT COALESCE(audio_path,'') FROM songs WHERE id=?1",
         [&before.song_id],
@@ -313,31 +310,50 @@ fn local_fallback(
     if audio.is_empty() {
         return Ok(None);
     }
-    // 本地来源的优先级：旁边的同名文件 → 内嵌歌词（见 jp_corpus::lyric_sources）
+    // Keep sibling priority. Existing line lyrics may be upgraded only if
+    // the local candidate passes the same checks as a remote replacement.
     let sibling = crate::lyrics::sibling_lrc(&audio);
-    let (decoded, source, reference) = if let Some(path) = sibling {
-        (crate::lyrics::decode_file(&path)?, "sibling", path.display().to_string())
-    } else if let Some(e) = jp_import::embedded::read_lyrics(Path::new(&audio)) {
-        (jp_import::embedded::decode_text(&e.text), "embedded", audio)
-    } else {
-        return Ok(None);
+    let sibling = sibling.as_deref()
+        .map(|path| Ok::<_, anyhow::Error>((crate::lyrics::decode_file(path)?, "sibling", path.display().to_string())))
+        .transpose()?;
+    let embedded = || {
+        jp_import::embedded::read_lyrics(Path::new(&audio))
+            .map(|e| (jp_import::embedded::decode_text(&e.text), "embedded", audio.clone()))
     };
+    for (decoded, source, reference) in sibling.into_iter().chain(std::iter::once_with(embedded).flatten()) {
+        let candidate = local_candidate(before, decoded, source, reference);
+        let high = precision(before, &candidate).0 > 0;
+        if before.line_count() != 0 {
+            let found = SearchOutput { candidates: vec![candidate], ..Default::default() };
+            if let Some(applied) = apply_best(conn, dir, before, &found, analyzer)? {
+                return Ok(Some(applied));
+            }
+        } else if timed::compatible(before, &candidate) {
+            let pending = timed::automatic_pending(before, candidate);
+            return Ok(Some((timed::apply(conn, dir, &pending, analyzer)?, high)));
+        }
+    }
+    Ok(None)
+}
+
+fn local_candidate(
+    before: &timed::Snapshot,
+    decoded: jp_lyric_format::Decoded,
+    source: &str,
+    reference: String,
+) -> TimedFound {
+    let format = decoded.format.name().into();
     let text = decoded.original;
     let parsed = decoded.parsed;
-    let native = parsed.lines.iter().any(|l| !l.words.is_empty());
-    let synced = parsed.lines.iter().any(|l| l.time_sec.is_some());
-    // 逐字格式（QRC / YRC / TTML …）直接用它自己的毫秒时间轴，格式照实记
-    let word_format = decoded.timed.is_some().then(|| decoded.format.name());
-    let lyrics = if let Some(timed) = decoded.timed {
-        timed
-    } else {
-        jp_scraper::timed_lyrics::TimedLyrics {
+    let lyrics = jp_scraper::timed_lyrics::TimedLyrics {
         lines: parsed
             .lines
             .into_iter()
-            .map(|l| jp_scraper::timed_lyrics::TimedLine {
+            .zip(decoded.rubies)
+            .zip(decoded.ends)
+            .map(|((l, rubies), end)| jp_scraper::timed_lyrics::TimedLine {
                 start_ms: (l.time_sec.unwrap_or(0.0) * 1000.0).round() as u64,
-                end_ms: None,
+                end_ms: end.map(|sec| (sec * 1000.0).round() as u64),
                 text: l.text,
                 words: l
                     .words
@@ -349,32 +365,19 @@ fn local_fallback(
                         end_ms: w.end_sec.map(|s| (s * 1000.0).round() as u64),
                     })
                     .collect(),
-                rubies: Vec::new(),
+                rubies,
             })
             .collect(),
-        }
     };
-    let candidate = TimedFound {
+    TimedFound {
         source: source.into(),
-        format: if let Some(format) = word_format {
-            format
-        } else if native {
-            "ELRC"
-        } else if synced {
-            "LRC"
-        } else {
-            "TEXT"
-        }
-        .into(),
+        format,
         reference,
         title: before.title.clone(),
         artist: before.artist.clone(),
         raw_text: text,
         lyrics,
-    };
-    let high = precision(before, &candidate).0 > 0;
-    let pending = timed::automatic_pending(before, candidate);
-    Ok(Some((timed::apply(conn, dir, &pending, analyzer)?, high)))
+    }
 }
 
 /// Used by the single-song fill action as well as the shared queue. Recheck
@@ -392,7 +395,7 @@ pub fn fetch_one(
     {
         return Ok(None);
     }
-    // 本地的（旁边的文件、内嵌）优先于在线：只在还没有歌词时用得上
+    // 本地的（旁边的文件、内嵌）优先于在线检索
     if let Some(local) = local_fallback(conn, dir, &before, analyzer)? {
         return Ok(Some(local));
     }
@@ -1036,6 +1039,24 @@ mod tests {
             .unwrap();
         assert_eq!(kind, "sibling");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn existing_line_lyrics_can_upgrade_from_the_matching_local_file() {
+        let root = std::env::temp_dir().join(format!("jpop-local-upgrade-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let audio = root.join("fixture.m4a");
+        std::fs::write(audio.with_extension("qrc"), "[kana:1そら]\n[10000,1000]あの(10000,500)空(10500,500)").unwrap();
+        let mut corpus = database(Some("[00:10]あの空"));
+        corpus.connection().execute("UPDATE songs SET audio_path=?1 WHERE id='batch'", [audio.display().to_string()]).unwrap();
+        let before = timed::snapshot(corpus.connection(), "batch").unwrap();
+        assert_eq!(before.timed_lines(), 0);
+        let (attached, high) = local_fallback(corpus.connection_mut(), &root, &before, None).unwrap().unwrap();
+        assert!(high);
+        assert_eq!(attached.source, crate::lyrics::LyricsSource::Sibling);
+        assert_eq!(timed::snapshot(corpus.connection(), "batch").unwrap().timed_lines(), 1);
+        assert_eq!(jp_corpus::ruby::for_song(corpus.connection(), "batch").unwrap()[0].reading, "そら");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

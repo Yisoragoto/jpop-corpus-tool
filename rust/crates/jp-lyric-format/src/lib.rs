@@ -15,6 +15,7 @@
 pub mod crypt;
 pub mod enhanced;
 pub mod external;
+mod kana;
 pub mod lrc;
 pub mod srt;
 pub mod text;
@@ -103,11 +104,11 @@ pub struct Decoded {
     pub lrc: String,
     /// 解析好的行、署名、夹带的译文
     pub parsed: ParsedLrc,
-    /// 和 `parsed.lines` 一一对应：来源明确给了这一行的结束时间才有（目前只有 SRT）
+    /// 和 `parsed.lines` 一一对应：来源明确给了这一行的结束时间才有
     pub ends: Vec<Option<f64>>,
     /// 逐字格式的原始时间轴（毫秒），其余格式是 None
     pub timed: Option<TimedLyrics>,
-    /// 和 `parsed.lines` 一一对应：源文件自带的注音（目前只有 TTML），位置是那一行 `text` 里的字符下标
+    /// 和 `parsed.lines` 一一对应：源文件自带的注音，位置是那一行 `text` 里的字符下标
     pub rubies: Vec<Vec<RubyText>>,
 }
 
@@ -188,16 +189,30 @@ pub fn decode_as(text: &str, format: Format) -> Result<Decoded> {
         Some(timed) => timed.to_enhanced_lrc(),
         None => original.clone(),
     };
-    let mut parsed = lrc::parse(&lrc);
+    let header = timed.is_none().then(|| original.lines().find_map(|line| {
+        let (key, value) = line.trim().strip_prefix('[')?.strip_suffix(']')?.split_once(':')?;
+        key.eq_ignore_ascii_case("kana").then_some(value)
+    })).flatten();
+    let (mut parsed, rubies) = if let Some(header) = header {
+        lrc::parse_with_kana(&lrc, header)
+    } else {
+        (lrc::parse(&lrc), Vec::new())
+    };
     parsed.translations.extend(side_translations.into_iter().map(|line| lrc::LyricLine {
         time_sec: Some(line.start_ms as f64 / 1000.0),
         text: line.text,
         words: Vec::new(),
     }));
-    let ends = vec![None; parsed.lines.len()];
+    let ends = match &timed {
+        Some(timed) => align_timed_lines(timed, &parsed.lines).into_iter()
+            .map(|source| source.and_then(|line| line.end_ms).map(|ms| ms as f64 / 1000.0))
+            .collect(),
+        None => vec![None; parsed.lines.len()],
+    };
     let rubies = match &timed {
         Some(timed) => align_rubies(timed, &parsed.lines),
-        None => vec![Vec::new(); parsed.lines.len()],
+        None if rubies.is_empty() => vec![Vec::new(); parsed.lines.len()],
+        None => rubies,
     };
     Ok(Decoded { format, original, lrc, parsed, ends, timed, rubies })
 }
@@ -207,19 +222,11 @@ pub fn decode_as(text: &str, format: Format) -> Result<Decoded> {
 /// 解析好的行是从逐字格式转成的 LRC 再解析出来的：会按时间重排、去掉署名行、去掉两头空白，
 /// 所以按「同一个开始时间 + 文字一样（去掉两头空白）」逐行认，认不出的那行就没有注音，不猜。
 pub fn align_rubies(timed: &TimedLyrics, lines: &[LyricLine]) -> Vec<Vec<RubyText>> {
-    let mut used = vec![false; timed.lines.len()];
-    lines
-        .iter()
-        .map(|line| {
-            let Some(time) = line.time_sec else { return Vec::new() };
-            let ms = (time * 1000.0).round() as u64;
-            let wanted = line.text.trim();
-            let found = timed.lines.iter().enumerate().position(|(i, t)| {
-                !used[i] && t.start_ms == ms && !t.rubies.is_empty() && t.text.trim() == wanted
-            });
-            let Some(i) = found else { return Vec::new() };
-            used[i] = true;
-            let source = &timed.lines[i];
+    align_timed_lines(timed, lines)
+        .into_iter()
+        .zip(lines)
+        .map(|(source, line)| {
+            let Some(source) = source else { return Vec::new() };
             // 解析好的那一行在原行里从第几个字开始（去掉了几个行首空白）
             let Some(byte_at) = source.text.find(line.text.as_str()) else { return Vec::new() };
             let shift = source.text[..byte_at].chars().count();
@@ -232,6 +239,18 @@ pub fn align_rubies(timed: &TimedLyrics, lines: &[LyricLine]) -> Vec<Vec<RubyTex
                 .collect()
         })
         .collect()
+}
+
+fn align_timed_lines<'a>(timed: &'a TimedLyrics, lines: &[LyricLine]) -> Vec<Option<&'a TimedLine>> {
+    use std::collections::{HashMap, VecDeque};
+    let mut by_clock_and_text = HashMap::<_, VecDeque<_>>::new();
+    for line in &timed.lines {
+        by_clock_and_text.entry((line.start_ms, line.text.trim())).or_default().push_back(line);
+    }
+    lines.iter().map(|line| {
+        let ms = (line.time_sec? * 1000.0).round() as u64;
+        by_clock_and_text.get_mut(&(ms, line.text.trim()))?.pop_front()
+    }).collect()
 }
 
 /// 看内容判断格式。顺序：TTML → QRC 的 XML 外壳 → 逐字明文（LYS / QRC / YRC / KRC）→ LRC → SRT → 纯文本。

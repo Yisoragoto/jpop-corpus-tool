@@ -7,8 +7,11 @@ import JPCorpusModel
 struct LibraryManageButton: View {
     @State private var open = false
     var body: some View {
-        Button { open = true } label: { Image(systemName: "slider.horizontal.3") }.buttonStyle(PlayerGlyphStyle()).help("资料库管理")
-            .sheet(isPresented: $open) { LibraryMaintenanceView() }
+        Button { open = true } label: {
+            Label("来源文件夹", systemImage: "folder")
+        }
+        .help("资料库管理")
+        .sheet(isPresented: $open) { LibraryMaintenanceView() }
     }
 }
 
@@ -29,7 +32,7 @@ struct LibraryMaintenanceView: View {
                 switch tab {
                 case 4: LibrarySourcesView()
                 case 0: AudioRepairView()
-                case 1: WatchedFoldersView()
+                case 1: WatchedFoldersView(openSources: { tab = 4 })
                 case 2: MaintenanceJobsView()
                 default: ListeningHistoryView()
                 }
@@ -54,6 +57,7 @@ struct AudioRepairView: View {
                 Spacer(); Button("重新检查") { Task { await model.loadMissing() } }
             }
             Button("扫描文件夹自动配对…") { isFolder = true; pick.present(.folder) }
+                .disabled(model.missing.isEmpty)
             List(model.missing, id: \.songId) { song in
                 VStack(alignment: .leading, spacing: 5) {
                     HStack { Text("\(song.title) · \(song.artist)").bold(); Spacer(); Button("选择文件…") { isFolder = false; pick.present(.song(song.songId)) } }
@@ -84,11 +88,13 @@ struct AudioRepairView: View {
 
 @MainActor
 struct WatchedFoldersView: View {
+    var openSources: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
     private var model: LibraryModel { app.library }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let openSources { Button("管理来源文件夹", action: openSources) }
                 NewSongsNotice()
                 Button(model.checkingNewAudio ? "正在查…" : "重新检查新歌") { Task { await model.checkNewAudio() } }.disabled(model.busy || model.checkingNewAudio)
                 if let found = model.found {

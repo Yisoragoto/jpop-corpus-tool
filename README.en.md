@@ -143,9 +143,9 @@ search box at the top searches titles, artists, albums, lyrics and words across 
 On import, a same-name lyrics file next to the audio and lyrics embedded in the file are picked up. Of the same-name
 files, the first of `.ttml` > `.qrc` / `.yrc` / `.krc` / `.lys` > `.lrc` > `.srt` > `.txt` becomes the original; the
 others can be switched to under Lyric sources, and a language-suffixed file (`song.zh.lrc`) is a translation.
-Embedded lyrics are not always LRC: QRC, YRC, extended LRC and TTML are recognised from the content, with their word
-timing kept. Furigana marked with `tts:ruby` in TTML stays out of the lyric text, and the translation that Apple Music
-TTML carries becomes the translation (its romaji is ignored).
+Embedded text can contain QRC, YRC, KRC, Lyricify Syllable (LYS), Lyrics A2, ESLyric, TTML, line-timed LRC, SRT or plain text.
+ID3-synchronized lyrics (`SYLT`) are also supported. Matching `[kana:…]` readings and TTML ruby are stored as source
+furigana. Apple Music TTML translations are available as translations.
 
 Extended LRC means either of two styles, both supported:
 

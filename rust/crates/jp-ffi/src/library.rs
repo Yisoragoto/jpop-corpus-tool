@@ -74,10 +74,16 @@ pub(super) fn dispatch(s: &Session, method: &str, args: &Value) -> Result<Option
             s.analyzer().is_some()
         )?),
         // 还没有来源文件夹时按库里歌的位置建议几个（同名的 Tauri command：library_source_suggestions）
-        "librarySourceSuggestions" => json!(jp_library::sources::suggestions(
-            &s.network_connection()?,
-            &s.library_root()
-        )?),
+        "librarySourceSuggestions" => {
+            let roots = s.audio_roots.lock().map_err(|_| anyhow!("锁坏了"))?.clone();
+            let resolve = s.media_resolver()?;
+            json!(jp_library::sources::suggestions_with(
+                &s.network_connection()?,
+                &s.library_root(),
+                &roots,
+                |path| resolve(path).map_or_else(|| path.to_owned(), |local| local.to_string_lossy().into_owned()),
+            )?)
+        }
         "libraryEditSong"
         | "libraryDeleteSong"
         | "librarySourceRemove"
@@ -107,7 +113,12 @@ pub(super) fn dispatch(s: &Session, method: &str, args: &Value) -> Result<Option
                     arg(args, "id")?,
                     arg(args, "mode")?
                 )?),
-                "libraryMissingAudio" => json!(jp_library::admin::missing_audio(&library)?),
+                "libraryMissingAudio" => {
+                    let resolve = s.media_resolver()?;
+                    json!(jp_import::maintain::missing_audio_with(
+                        library.corpus.connection(), |path| resolve(path).is_some()
+                    )?)
+                }
                 "librarySuggestRelinks" => json!(jp_library::admin::suggest_relinks(
                     &library,
                     Path::new(&arg::<String>(args, "folder")?)

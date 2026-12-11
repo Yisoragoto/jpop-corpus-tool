@@ -165,3 +165,96 @@ fn embedded_lyrics_are_imported_with_their_timestamps() {
     assert_eq!(source, tracks[0].path);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn issue61_formats_keep_exact_word_times_when_written_to_m4a() {
+    let cases = [
+        ("qrc", "[kana:1よる]\n[100,650]夜(100,200)だ(450,300)"),
+        ("yrc", "[kana:1よる]\n[100,650](100,200,0)夜(450,300,0)だ"),
+        ("enhanced_lrc", "[kana:1よる]\n[00:00.100]夜[00:00.300][00:00.450]だ[00:00.750]"),
+        ("enhanced_lrc", "[kana:1よる]\n[00:00.100]<00:00.100>夜<00:00.300><00:00.450>だ<00:00.750>"),
+        ("ttml", r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling"><body><div><p begin="0.1s" end="0.75s"><span begin="0.1s" end="0.3s" tts:ruby="container"><span tts:ruby="base">夜</span><span tts:ruby="text">よる</span></span><span begin="0.45s" end="0.75s">だ</span></p></div></body></tt>"#),
+        ("krc", "[kana:1よる]\n[100,650]<0,200,0>夜<350,300,0>だ"),
+        ("lys", "[kana:1よる]\n[0]夜(100,200)だ(450,300)"),
+    ];
+    for (index, (format, text)) in cases.into_iter().enumerate() {
+        let dir = scratch(&format!("rich-m4a-{index}"));
+        let audio = fixture(&dir, "m4a", ItemKey::Lyrics, Some(text), false);
+        let track = scan_file(&audio);
+        assert_eq!(track.embedded_lyrics.as_ref().unwrap().format, format);
+        let mut conn = Connection::open_in_memory().unwrap();
+        jp_corpus::Corpus::ensure_schema_on(&conn).unwrap();
+        let report = execute(&mut conn, &plan(&[track], &LibraryIndex::empty()), None).unwrap();
+        assert_eq!(report.imported(), 1, "{format}");
+        let song: String = conn.query_row("SELECT id FROM songs", [], |row| row.get(0)).unwrap();
+        let timings = jp_corpus::word_timing::for_song(&conn, &song).unwrap();
+        let times: Vec<_> = timings.iter().map(|word| {
+            ((word.start_sec * 1000.0).round() as u32, (word.end_sec.unwrap() * 1000.0).round() as u32)
+        }).collect();
+        assert_eq!(times, [(100, 300), (450, 750)], "{format}");
+        let playback = jp_corpus::display_timeline::for_song(&conn, &song).unwrap();
+        assert_eq!(playback[0].mode, jp_corpus::display_timeline::DisplayMode::Karaoke, "{format}");
+        let ruby = jp_corpus::ruby::for_song(&conn, &song).unwrap();
+        assert_eq!(ruby.len(), 1, "{format}");
+        assert_eq!((ruby[0].char_start, ruby[0].char_end, ruby[0].reading.as_str()), (0, 1, "よる"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn mp3_synchronized_tag_wins_over_unsynced_text() {
+    use lofty::TextEncoding;
+    use lofty::id3::v2::{BinaryFrame, Frame, Id3v2Tag, SyncTextContentType, SynchronizedTextFrame, TimestampFormat};
+
+    for (unit, start, middle, end, expected_ms) in [
+        (TimestampFormat::MS, 100, 400, 750, 400),
+        (TimestampFormat::MPEG, 4, 10, 20, 261),
+    ] {
+        let dir = scratch(&format!("sylt-{unit:?}"));
+        let audio = fixture(&dir, "mp3", ItemKey::UnsyncLyrics, Some(PLAIN), false);
+        let tagged = Probe::open(&audio).unwrap().read().unwrap();
+        let mut tag = Id3v2Tag::from(tagged.primary_tag().unwrap().clone());
+        let frame = SynchronizedTextFrame::new(TextEncoding::UTF8, *b"jpn", unit, SyncTextContentType::Lyrics,
+            None, vec![(start, "\n夜".into()), (middle, "だ".into()), (end, String::new())]);
+        tag.insert(Frame::Binary(BinaryFrame::new(frame.id().into_owned(), frame.as_bytes(WriteOptions::default()).unwrap())));
+        tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+        let found = jp_import::embedded::read_lyrics(&audio).unwrap();
+        let parsed = jp_import::lrc::parse(&found.lrc);
+        assert_eq!(parsed.lines[0].text, "夜だ");
+        assert_eq!(parsed.lines[0].words.len(), 2);
+        assert_eq!((parsed.lines[0].words[1].time_sec * 1000.0).round() as u32, expected_ms);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn binary_lyrics_in_mp4_and_id3_use_the_same_decoder_as_sidecars() {
+    use lofty::TextEncoding;
+    use lofty::id3::v2::{BinaryFrame, Frame, GeneralEncapsulatedObject, Id3v2Tag};
+    use lofty::mp4::{Atom, AtomData, AtomIdent, DataType, Ilst};
+
+    for ext in ["m4a", "mp3"] {
+        let dir = scratch(&format!("binary-{ext}"));
+        let audio = fixture(&dir, ext, ItemKey::UnsyncLyrics, None, false);
+        let tagged = Probe::open(&audio).unwrap().read().unwrap();
+        let primary = tagged.primary_tag().unwrap().clone();
+        let data = jp_lyric_format::crypt::encode_krc("[100,650]<0,200,0>夜<350,300,0>だ");
+        if ext == "m4a" {
+            let mut tag = Ilst::from(primary);
+            tag.insert(Atom::new(AtomIdent::Fourcc(*b"\xa9lyr"), AtomData::Unknown { code: DataType::Reserved, data }));
+            tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+        } else {
+            let mut tag = Id3v2Tag::from(primary);
+            let object = GeneralEncapsulatedObject::new(TextEncoding::UTF8, None, Some("lyrics.krc".into()), None, data);
+            tag.insert(Frame::Binary(BinaryFrame::new(object.id().into_owned(),
+                object.as_bytes(WriteOptions::default()).unwrap())));
+            tag.save_to_path(&audio, WriteOptions::default()).unwrap();
+        }
+        let found = jp_import::embedded::read_lyrics(&audio).unwrap();
+        assert_eq!(found.format, "krc");
+        let parsed = jp_import::lrc::parse(&found.lrc);
+        assert_eq!(parsed.lines[0].text, "夜だ");
+        assert_eq!(parsed.lines[0].words[0].end_sec, Some(0.3));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

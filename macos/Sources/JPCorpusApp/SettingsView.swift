@@ -35,7 +35,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
     }
     var description: String {
         switch self {
-        case .appearance: return "全屏歌词的背景、播放条、首页的收听目标"
+        case .appearance: return "配色、全屏歌词背景、播放条和收听目标"
         case .lyrics: return "振假名、字体、字号和行距，卡拉 OK 的字幕样式"
         case .wordcloud: return "资料库里词云的字体，以及哪些词不进词云"
         case .dict: return "导入、启用、排序 Yomitan 词典"
@@ -184,14 +184,29 @@ struct SettingsView: View {
 
     private var appearanceSettings: some View {
         VStack(alignment: .leading, spacing: 24) {
-            languageSettings
+            interfaceSettings
             stageSettings
         }
     }
 
-    /// 界面语言。当场换：根视图重建，文字重新翻一遍；菜单栏和系统提示框重启后跟着换
-    private var languageSettings: some View {
-        SettingGroup("语言与导航") {
+    private var interfaceSettings: some View {
+        SettingGroup("界面与导航") {
+            SettingRow(icon: "circle.lefthalf.filled", title: "外观模式") {
+                Picker("外观模式", selection: Binding(
+                    get: { app.appearance },
+                    set: { appearance in
+                        app.appearance = appearance
+                        NSApplication.shared.appearance = appearance.nativeAppearance
+                    }
+                )) {
+                    Text("跟随系统").tag(AppAppearance.system)
+                    Text("浅色").tag(AppAppearance.light)
+                    Text("深色").tag(AppAppearance.dark)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 240)
+            }
+            SettingDivider()
             SettingRow(icon: "globe", title: "界面语言", description: "菜单栏和系统对话框在重新启动后切换") {
                 Picker("界面语言", selection: Binding(
                     get: { UserDefaults.standard.string(forKey: L10n.languageKey) ?? "" },
@@ -235,6 +250,10 @@ struct SettingsView: View {
             SettingDivider()
             SettingRow(icon: "clock", title: "每天的收听目标", description: "首页「今日」那个环按这个算") {
                 SettingSlider(title: "每天的收听目标", value: $app.dailyGoalMinutes, range: 5...180, unit: " 分钟")
+            }
+            SettingDivider()
+            SettingRow(icon: "photo.on.rectangle.angled", title: "流动封面背景", description: "在开屏、首页和词云显示曲库封面") {
+                Toggle("流动封面背景", isOn: $app.flowingCoverBackground).toggleStyle(.switch)
             }
         }
     }

@@ -335,6 +335,15 @@ pub struct ClearedLyrics {
 
 /// 把这首歌的音频换成 `new_path`。新路径已经被别的歌用着时拒绝。**在一个事务里调**。返回旧路径
 pub fn relink_audio(conn: &Connection, song_id: &str, new_path: &str) -> Result<String> {
+    update_audio_path(conn, song_id, new_path, true)
+}
+
+/// Reconnect the same audio after a library move, retaining its existing identity.
+pub fn relocate_audio(conn: &Connection, song_id: &str, new_path: &str) -> Result<String> {
+    update_audio_path(conn, song_id, new_path, false)
+}
+
+fn update_audio_path(conn: &Connection, song_id: &str, new_path: &str, refresh_fingerprint: bool) -> Result<String> {
     let new_path = new_path.trim();
     if new_path.is_empty() {
         bail!("新路径是空的");
@@ -372,7 +381,7 @@ pub fn relink_audio(conn: &Connection, song_id: &str, new_path: &str) -> Result<
             conn.execute("UPDATE scrape_attempts SET file_path=?1 WHERE file_path=?2", params![new_path, old])?;
         }
     }
-    if let Err(err) = jp_corpus::fingerprint::refresh(conn, song_id, Path::new(new_path)) {
+    if refresh_fingerprint && let Err(err) = jp_corpus::fingerprint::refresh(conn, song_id, Path::new(new_path)) {
         eprintln!("重新链接后指纹未写入 {song_id}: {err:#}");
     }
     // 新文件记成现在用的，旧路径那一行留着（replaced），找回、比对时还用得上
@@ -393,13 +402,17 @@ pub struct MissingAudio {
 
 /// 在库的歌里音频找不到的。已移出的不列：它们在「已移出的歌」里，那边能恢复
 pub fn missing_audio(conn: &Connection) -> Result<Vec<MissingAudio>> {
+    missing_audio_with(conn, |path| Path::new(path).is_file())
+}
+
+pub fn missing_audio_with(conn: &Connection, exists: impl Fn(&str) -> bool) -> Result<Vec<MissingAudio>> {
     let mut stmt = conn.prepare("SELECT id, title, artist, COALESCE(audio_path,'') FROM live_songs ORDER BY id")?;
     let rows = stmt
         .query_map([], |r| {
             Ok(MissingAudio { song_id: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, audio_path: r.get(3)? })
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(rows.into_iter().filter(|m| m.audio_path.trim().is_empty() || !Path::new(&m.audio_path).is_file()).collect())
+    Ok(rows.into_iter().filter(|m| m.audio_path.trim().is_empty() || !exists(&m.audio_path)).collect())
 }
 
 /// 给一首丢了音频的歌建议的新文件

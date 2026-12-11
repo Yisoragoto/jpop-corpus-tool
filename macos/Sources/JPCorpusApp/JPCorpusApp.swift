@@ -7,13 +7,24 @@ import SwiftUI
 @MainActor
 struct JPCorpusApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var app = AppModel(defaults:
-        SmokeRun.isEnabled ? UserDefaults(suiteName: "JPCorpusSmoke-\(UUID().uuidString)")! : .standard)
+    @State private var app: AppModel
+    private let startupCoverSnapshot: StartupCoverCache.Snapshot?
 
     /// 新装第一次启动：先选界面语言（和 Windows 一样）
     @State private var askLanguage = false
+    @State private var opening = !SmokeRun.isEnabled
+    @State private var restored = false
 
     init() {
+        let model = AppModel(defaults:
+            SmokeRun.isEnabled ? UserDefaults(suiteName: "JPCorpusSmoke-\(UUID().uuidString)")! : .standard)
+        _app = State(initialValue: model)
+        NSApplication.shared.appearance = model.appearance.nativeAppearance
+        if !SmokeRun.isEnabled, model.flowingCoverBackground, let database = model.databaseToRestore {
+            startupCoverSnapshot = StartupCoverCache.read(for: database)
+        } else {
+            startupCoverSnapshot = nil
+        }
         // 老用户（打开过库）默认中文，不问；新装的跟随系统，首次启动再问一次
         if !SmokeRun.isEnabled, UserDefaults.standard.string(forKey: L10n.languageKey) == nil {
             if UserDefaults.standard.string(forKey: "libraryFolder") != nil {
@@ -32,7 +43,7 @@ struct JPCorpusApp: App {
         // 单个主窗口（不是 WindowGroup）：⌘W 关掉后，点 Dock 图标、「窗口」菜单里的「JPOP Corpus」都能把它开回来，
         // 不会开出第二个窗口；播放、库都在 AppModel 里，窗口关了也不停
         Window("JPOP Corpus", id: MainWindow.id) {
-            ContentView()
+            ContentView(opening: $opening, restored: restored, startupSnapshot: startupCoverSnapshot)
                 .modifier(AppFontRoot())
                 .id(app.languageRevision)
                 .environment(app)
@@ -53,6 +64,7 @@ struct JPCorpusApp: App {
                     } else {
                         MainWindow.installMediaControls(app)
                         await app.restore()
+                        restored = true
                     }
                 }
                 .onAppear { NSApplication.shared.activate(ignoringOtherApps: true) }
@@ -140,6 +152,16 @@ struct JPCorpusApp: App {
             SettingsView()
                 .modifier(AppFontRoot())
                 .environment(app)
+        }
+    }
+}
+
+extension AppAppearance {
+    var nativeAppearance: NSAppearance? {
+        switch self {
+        case .system: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
         }
     }
 }

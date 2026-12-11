@@ -56,9 +56,12 @@ public final class SubcorpusStore {
         active = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(ActiveScope.self,from: $0) }
     }
     public func reload(_ client: CorpusClient) async throws {
-        saved = try await client.subcorpusList()
+        let list = try await client.subcorpusList()
+        guard !Task.isCancelled else { return }
+        saved = list
         if let active {
-            self.active = saved.first { $0.id == active.id }.map { ActiveScope(id: $0.id,name: $0.name,filter: $0.filter) }
+            let updated = list.first { $0.id == active.id }.map { ActiveScope(id: $0.id, name: $0.name, filter: $0.filter) }
+            if updated != active { self.active = updated }
         }
     }
     public func select(_ id: Int64?) { active = saved.first { $0.id == id }.map { ActiveScope(id: $0.id,name: $0.name,filter: $0.filter) } }

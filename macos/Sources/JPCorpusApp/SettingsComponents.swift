@@ -1,3 +1,5 @@
+import AppKit
+import JPCore
 import SwiftUI
 
 struct SettingRow<Control: View>: View {
@@ -121,8 +123,7 @@ struct SettingSlider: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Slider(value: $value, in: range, step: step) { Text(title) }
-                .labelsHidden()
+            SolidThumbSlider(title: title, value: $value, range: range, step: step)
                 .frame(width: 130)
             Text("\(Int(value))\(unit)")
                 .font(.app(.callout))
@@ -130,5 +131,67 @@ struct SettingSlider: View {
                 .monospacedDigit()
                 .frame(minWidth: 45, alignment: .trailing)
         }
+    }
+}
+
+/// Retains native tracking, keyboard and accessibility behavior on glass surfaces.
+struct SolidThumbSlider: NSViewRepresentable {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var step: Double? = nil
+    var commitsOnRelease = false
+
+    func makeCoordinator() -> Coordinator { Coordinator(value: $value) }
+
+    func makeNSView(context: Context) -> NSSlider {
+        let slider = NSSlider()
+        slider.cell = SolidThumbCell()
+        slider.target = context.coordinator
+        slider.action = #selector(Coordinator.changed(_:))
+        slider.isContinuous = !commitsOnRelease
+        return slider
+    }
+
+    func updateNSView(_ slider: NSSlider, context: Context) {
+        context.coordinator.value = $value
+        if slider.minValue != range.lowerBound { slider.minValue = range.lowerBound }
+        if slider.maxValue != range.upperBound { slider.maxValue = range.upperBound }
+        let tickCount = step.map { Int(((range.upperBound - range.lowerBound) / $0).rounded()) + 1 } ?? 0
+        if slider.numberOfTickMarks != tickCount { slider.numberOfTickMarks = tickCount }
+        if slider.allowsTickMarkValuesOnly != (step != nil) { slider.allowsTickMarkValuesOnly = step != nil }
+        if slider.doubleValue != value { slider.doubleValue = value }
+        if slider.isEnabled != isEnabled { slider.isEnabled = isEnabled }
+        let appearance: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+        if slider.appearance?.name != appearance { slider.appearance = NSAppearance(named: appearance) }
+        let label = L10n.t(title)
+        if slider.accessibilityLabel() != label { slider.setAccessibilityLabel(label) }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var value: Binding<Double>
+        init(value: Binding<Double>) { self.value = value }
+
+        @objc func changed(_ sender: NSSlider) { value.wrappedValue = sender.doubleValue }
+    }
+}
+
+private final class SolidThumbCell: NSSliderCell {
+    override func drawTickMarks() {}
+
+    override func drawKnob(_ knobRect: NSRect) {
+        let diameter = min(15, knobRect.width, knobRect.height)
+        let bounds = NSRect(x: knobRect.midX - diameter / 2, y: knobRect.midY - diameter / 2,
+                            width: diameter, height: diameter)
+        let knob = NSBezierPath(ovalIn: bounds)
+        (isEnabled ? NSColor(white: isHighlighted ? 0.87 : 0.98, alpha: 1)
+                   : NSColor(white: 0.62, alpha: 1)).setFill()
+        knob.fill()
+        NSColor(white: 0.26, alpha: 1).setStroke()
+        knob.lineWidth = 1
+        knob.stroke()
     }
 }

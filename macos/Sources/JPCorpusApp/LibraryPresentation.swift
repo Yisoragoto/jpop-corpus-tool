@@ -122,29 +122,30 @@ struct LibraryPlayButton: View {
     }
 }
 
-enum LibrarySongSort: String, CaseIterable {
+enum LibrarySongSort: String, CaseIterable, Sendable {
     case title = "歌名", artist = "歌手", album = "专辑", year = "年份", duration = "时长"
 
     func sorted(_ tracks: [Track], descending: Bool) -> [Track] {
-        tracks.sorted { a, b in
+        let locale = Locale(identifier: "ja")
+        return tracks.sorted { a, b in
             let order: ComparisonResult
             switch self {
-            case .title: order = compare(a.title, b.title)
-            case .artist: order = compare(a.artist, b.artist)
-            case .album: order = compare(a.album, b.album)
-            case .year: order = compare(a.year, b.year)
+            case .title: order = compare(a.title, b.title, locale: locale)
+            case .artist: order = compare(a.artist, b.artist, locale: locale)
+            case .album: order = compare(a.album, b.album, locale: locale)
+            case .year: order = compare(a.year, b.year, locale: locale)
             case .duration:
                 let left = a.durationSec ?? 0, right = b.durationSec ?? 0
                 order = left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
             }
-            let tied = order == .orderedSame ? compare(a.title, b.title) : order
+            let tied = order == .orderedSame ? compare(a.title, b.title, locale: locale) : order
             if tied == .orderedSame { return a.id < b.id }
             return descending ? tied == .orderedDescending : tied == .orderedAscending
         }
     }
 
-    private func compare(_ a: String, _ b: String) -> ComparisonResult {
-        a.compare(b, options: [.caseInsensitive, .numeric], locale: Locale(identifier: "ja"))
+    private func compare(_ a: String, _ b: String, locale: Locale) -> ComparisonResult {
+        a.compare(b, options: [.caseInsensitive, .numeric], locale: locale)
     }
 }
 

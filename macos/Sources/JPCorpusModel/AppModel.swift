@@ -2,6 +2,10 @@ import Foundation
 import JPCore
 import Observation
 
+public enum AppAppearance: String, CaseIterable {
+    case system, light, dark
+}
+
 public enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case home, search, library, analysis, importer, scrape, dictionaries, anki, settings
     public var id: String { rawValue }
@@ -103,7 +107,7 @@ public final class AppModel {
         didSet { if let data = try? JSONEncoder().encode(lyricsDisplay) { defaults.set(data, forKey: "lyrics-display") } }
     }
     /// 卡拉 OK 字幕样式（和 Windows 同一套字段，存成同样的 JSON）
-    public var karaokeStyle = KaraokeStyle.standard {
+    public var karaokeStyle = KaraokeStyle.macOSDefault {
         didSet { if let data = try? JSONEncoder().encode(karaokeStyle) { defaults.set(data, forKey: "karaoke-style") } }
     }
     public var importedLyricFonts: [String] = [] {
@@ -140,6 +144,18 @@ public final class AppModel {
     public var quickSearchSeed = ""
     /// 收藏、播放记录变了就加一，首页据此重读
     public var homeVersion = 0
+    public private(set) var libraryGeneration = 0
+    public private(set) var tracksRevision = 0
+    public private(set) var homeSummary: HomeSummary?
+    public private(set) var homeCardsToday: Int?
+    public private(set) var searchSuggestions: [WordFrequency] = []
+    private var suggestionsRevision: [Int]?
+    public var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+    public var flowingCoverBackground: Bool {
+        didSet { defaults.set(flowingCoverBackground, forKey: Keys.flowingCoverBackground) }
+    }
     /// 右边的歌词栏。启动时关着（还没有歌，开着只是一块空白）；第一次有歌开始放时自动打开
     public var showLyrics = false
     public var searchRequest: SearchRequest?
@@ -181,6 +197,8 @@ public final class AppModel {
     }
 
     private enum Keys {
+        static let appearance = "appearance"
+        static let flowingCoverBackground = "flowingCoverBackground"
         static let library = "libraryFolder"
         static let database = "libraryDatabase"
         static let audioRoots = "audioRoots"
@@ -209,6 +227,8 @@ public final class AppModel {
         library = LibraryModel(client: client as? any LibraryCalling, defaults: defaults)
         self.openClient = openClient
         player = PlayerModel(engine: playbackEngine, defaults: defaults)
+        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+        flowingCoverBackground = defaults.object(forKey: Keys.flowingCoverBackground) as? Bool ?? true
         stageCoverBlur = defaults.object(forKey: "player-stage-cover-blur") as? Bool ?? true
         let blur = defaults.object(forKey: "player-stage-blur-radius") as? NSNumber
         let radius = blur?.doubleValue ?? 64
@@ -224,7 +244,18 @@ public final class AppModel {
             display.normalize(); lyricsDisplay = display
         }
         importedLyricFonts = defaults.stringArray(forKey: "lyrics-imported-fonts") ?? []
-        if let data = defaults.data(forKey: "karaoke-style") { karaokeStyle = KaraokeStyle.decode(data) }
+        if let data = defaults.data(forKey: "karaoke-style") {
+            let saved = KaraokeStyle.decode(data)
+            if !defaults.bool(forKey: "karaoke-macos-palette-migrated"), saved.matchingPreset == .plain {
+                karaokeStyle = saved.applyingMacOSDefault
+                if let migrated = try? JSONEncoder().encode(karaokeStyle) {
+                    defaults.set(migrated, forKey: "karaoke-style")
+                }
+            } else {
+                karaokeStyle = saved
+            }
+        }
+        defaults.set(true, forKey: "karaoke-macos-palette-migrated")
         player.app = self
         sources = makeSources(client)
     }
@@ -234,13 +265,32 @@ public final class AppModel {
             .appendingPathComponent("JPOP Corpus Tool", isDirectory: true)
     }
 
-    public func restore() async {
+    public var databaseToRestore: URL? {
         let savedName = defaults.string(forKey: Keys.database) ?? Self.defaultDatabaseName
-        if let saved = defaults.string(forKey: Keys.library), Self.hasDatabase(in: URL(fileURLWithPath: saved), named: savedName) {
-            await openExisting(folder: URL(fileURLWithPath: saved, isDirectory: true), database: savedName)
-        } else if Self.hasDatabase(in: Self.defaultLibraryFolder) {
-            await openExisting(folder: Self.defaultLibraryFolder)
+        if let saved = defaults.string(forKey: Keys.library) {
+            let folder = URL(fileURLWithPath: saved, isDirectory: true)
+            if Self.hasDatabase(in: folder, named: savedName) { return folder.appendingPathComponent(savedName) }
         }
+        if Self.hasDatabase(in: Self.defaultLibraryFolder) {
+            return Self.defaultLibraryFolder.appendingPathComponent(Self.defaultDatabaseName)
+        }
+        return nil
+    }
+
+    public func restore() async {
+        guard let database = databaseToRestore else { return }
+        await openExisting(folder: database.deletingLastPathComponent(), database: database.lastPathComponent)
+    }
+
+    public func startupCoverPaths(for database: URL) -> [String] {
+        guard let saved = defaults.stringArray(forKey: "startupCoverPaths"), saved.first == database.standardizedFileURL.path else {
+            return []
+        }
+        return Array(saved.dropFirst())
+    }
+
+    public func saveStartupCoverPaths(_ paths: [String], for database: URL) {
+        defaults.set([database.standardizedFileURL.path] + paths, forKey: "startupCoverPaths")
     }
 
     private static func hasDatabase(in folder: URL, named name: String = "corpus.db") -> Bool {
@@ -324,6 +374,7 @@ public final class AppModel {
         var names: [String] = []
         if importer.scanning { names.append("扫描导入文件") }
         if importer.installingDictionary { names.append("安装分词词典") }
+        if sources.busy != nil { names.append("曲库维护") }
         // 不写成 `a || (try? await …)`：|| 的右边是不支持 async 的自动闭包
         let importRunning = (try? await client.importProgress())?.running == true
         if importer.importing || importRunning { names.append("导入") }
@@ -333,7 +384,7 @@ public final class AppModel {
             if (try? await core.dictImportProgress())?.running == true { names.append("导入词典") }
             if (try? await core.scrapeProgress())?.running == true { names.append("刮削") }
             if (try? await core.lyricsFillProgress())?.running == true { names.append("补逐字歌词") }
-            if (try? await core.libraryProgress())?.running == true { names.append("曲库维护") }
+            if (try? await core.libraryProgress())?.running == true, !names.contains("曲库维护") { names.append("曲库维护") }
             if (try? await core.ankiProgress())?.running == true { names.append("Anki 制卡") }
         }
         return names
@@ -358,6 +409,11 @@ public final class AppModel {
                 return
             }
             if client != nil { await detachLibrary() }
+            libraryGeneration += 1
+            homeSummary = nil
+            homeCardsToday = nil
+            searchSuggestions = []
+            suggestionsRevision = nil
             client = next
             updates.client = next as? any UpdateCalling
             library = LibraryModel(client: next as? any LibraryCalling, defaults: defaults)
@@ -421,6 +477,43 @@ public final class AppModel {
         return model
     }
 
+    public func refreshSearchSuggestions() async {
+        guard let core else { return }
+        let revision = [libraryGeneration, tracksRevision, library.version]
+        guard suggestionsRevision != revision else { return }
+        do {
+            let words = try await core.wordFrequency()
+            guard !Task.isCancelled, revision == [libraryGeneration, tracksRevision, library.version] else { return }
+            searchSuggestions = words
+            suggestionsRevision = revision
+        } catch {
+            guard !Task.isCancelled, libraryGeneration == revision[0] else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshHomeSummary() async {
+        guard let core else { return }
+        let generation = libraryGeneration
+        do {
+            let summary = try await core.homeSummary()
+            guard !Task.isCancelled, generation == libraryGeneration else { return }
+            homeSummary = summary
+        } catch {
+            guard !Task.isCancelled, generation == libraryGeneration else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func refreshHomeCards() async {
+        guard let core else { return }
+        let generation = libraryGeneration
+        let since = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
+        let count = try? await core.ankiNotesSince(since)
+        guard !Task.isCancelled, generation == libraryGeneration else { return }
+        homeCardsToday = count
+    }
+
     public func reloadTracks() async {
         guard let client else { return }
         do { updateTracks(try await client.tracks()) }
@@ -429,6 +522,7 @@ public final class AppModel {
 
     private func updateTracks(_ tracks: [Track]) {
         self.tracks = tracks
+        tracksRevision += 1
         tracksById = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         player.refreshMetadata(tracks)
     }

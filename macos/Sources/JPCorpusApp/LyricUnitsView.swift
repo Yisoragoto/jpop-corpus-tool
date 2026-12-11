@@ -6,20 +6,21 @@ import SwiftUI
 /// One native text button per actual source unit. Masking expresses progress
 /// only inside that unit's own interval, never between units or by character.
 @MainActor
-struct TimedLyricText: View {
+private struct TimedLyricText: View {
     @Environment(AppModel.self) private var app
     let text: String
     let units: [LyricTimingUnit]
-    let position: Double
+    let live: Bool
+    let frozen: Double
+    let clusters: [TimedRuby.Cluster]?
+    private var position: Double { live ? app.player.position : frozen }
     var size: CGFloat = 15
     var highlight: Color = .accentColor
-    /// 这一行的振假名（开关关着时是空的）。有就把读音压在对应的字上，单位照样各自能点
-    var rubies: [Ruby] = []
     let seek: (LyricTimingUnit) -> Void
 
     var body: some View {
         Group {
-            if let clusters = TimedRuby.clusters(text: text, units: units, rubies: rubies) {
+            if let clusters {
                 LyricUnitLayout {
                     ForEach(clusters) { cluster in
                         HStack(alignment: .bottom, spacing: 0) {
@@ -98,7 +99,6 @@ struct TimedLyricText: View {
 /// （唱过的给一个很大的数 = 全亮，没唱的给 -1 = 全暗），整首歌词不会每个时钟周期都重排一遍
 @MainActor
 struct TimedLyricLine: View {
-    @Environment(AppModel.self) private var app
     let text: String
     let units: [LyricTimingUnit]
     let live: Bool
@@ -109,19 +109,30 @@ struct TimedLyricLine: View {
     let seek: (LyricTimingUnit) -> Void
 
     var body: some View {
-        TimedLyricText(text: text, units: units, position: live ? app.player.position : frozen,
-                       size: size, highlight: highlight, rubies: rubies, seek: seek)
+        TimedLyricText(text: text, units: units, live: live, frozen: frozen,
+                       clusters: TimedRuby.clusters(text: text, units: units, rubies: rubies),
+                       size: size, highlight: highlight, seek: seek)
     }
 }
 
 /// Wrap at actual unit boundaries without inserting whitespace into Japanese.
 private struct LyricUnitLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrangement(width: proposal.width, subviews: subviews).size
+    struct Arrangement {
+        let width: CGFloat?
+        let size: CGSize
+        let frames: [CGRect]
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let result = arrangement(width: bounds.width, subviews: subviews)
+    func makeCache(subviews: Subviews) -> Arrangement? { nil }
+
+    func updateCache(_ cache: inout Arrangement?, subviews: Subviews) { cache = nil }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Arrangement?) -> CGSize {
+        arrangement(width: proposal.width, subviews: subviews, cache: &cache).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Arrangement?) {
+        let result = arrangement(width: bounds.width, subviews: subviews, cache: &cache)
         for (index, subview) in subviews.enumerated() {
             let frame = result.frames[index]
             subview.place(
@@ -132,7 +143,8 @@ private struct LyricUnitLayout: Layout {
         }
     }
 
-    private func arrangement(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
+    private func arrangement(width: CGFloat?, subviews: Subviews, cache: inout Arrangement?) -> Arrangement {
+        if let cache, cache.width == width { return cache }
         let limit = width ?? .infinity
         var x: CGFloat = 0
         var y: CGFloat = 0
@@ -151,7 +163,9 @@ private struct LyricUnitLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             usedWidth = max(usedWidth, x)
         }
-        return (CGSize(width: width ?? usedWidth, height: y + rowHeight), frames)
+        let result = Arrangement(width: width, size: CGSize(width: width ?? usedWidth, height: y + rowHeight), frames: frames)
+        cache = result
+        return result
     }
 }
 

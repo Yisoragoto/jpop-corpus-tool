@@ -10,18 +10,26 @@ import ImageIO
 /// 现在模糊只算一次，界面上放的是一张静态图。
 @MainActor
 enum Artwork {
-    private static let images = NSCache<NSString, NSImage>()
+    private static let images: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
 
     /// 解码成最长边不超过 `maxPixel` 像素的图。读不到是 nil
     static func image(atPath path: String?, maxPixel: Int = 1024) async -> NSImage? {
         guard let path, !path.isEmpty else { return nil }
         let key = "\(stamp(path))|\(maxPixel)" as NSString
         if let hit = images.object(forKey: key) { return hit }
-        let decoded = await Task.detached(priority: .userInitiated) { decode(path, maxPixel: maxPixel) }.value
+        let decoded = await Task.detached(priority: .userInitiated) { decodeThumbnail(atPath: path, maxPixel: maxPixel) }.value
         guard let decoded else { return nil }
         let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
-        images.setObject(image, forKey: key)
+        images.setObject(image, forKey: key, cost: decoded.bytesPerRow * decoded.height)
         return image
+    }
+
+    nonisolated static func decodeThumbnail(atPath path: String, maxPixel: Int) -> CGImage? {
+        decode(path, maxPixel: maxPixel)
     }
 
     /// 预先虚化好的封面。`radius` 是铺到 `displayWidth` 宽时想要的模糊半径（点），
@@ -35,7 +43,7 @@ enum Artwork {
         }.value
         guard let made else { return nil }
         let image = NSImage(cgImage: made, size: NSSize(width: made.width, height: made.height))
-        images.setObject(image, forKey: key)
+        images.setObject(image, forKey: key, cost: made.bytesPerRow * made.height)
         return image
     }
 }

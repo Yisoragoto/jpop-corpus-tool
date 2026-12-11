@@ -598,7 +598,7 @@ staged="$app.updating"; old="$app.old"
 arch=$(/usr/bin/uname -m)
 ok=0
 if [ -n "$src" ] && rm -rf "$staged" && ditto "$src" "$staged"; then
-  # macOS 自带 file；发布环境用的 lipo 在用户机器上可能要求安装开发工具。
+  # macOS ships file. Running lipo on a user machine can require developer tools.
   if /usr/bin/file -b "$staged/Contents/MacOS/JPCorpus" |
     /usr/bin/grep -Eq "Mach-O .*executable[[:space:]]+$arch([^[:alnum:]_]|$)"; then
     rm -rf "$old"

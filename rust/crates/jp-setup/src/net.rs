@@ -298,7 +298,7 @@ mod tests {
                     .set_read_timeout(Some(std::time::Duration::from_secs(5)))
                     .unwrap();
                 let mut buf = [0; 4096];
-                stream.read(&mut buf).unwrap();
+                assert!(stream.read(&mut buf).unwrap() > 0);
                 write!(
                     stream,
                     "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\n{body}"

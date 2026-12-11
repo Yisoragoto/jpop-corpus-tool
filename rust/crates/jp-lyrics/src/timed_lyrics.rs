@@ -484,6 +484,7 @@ fn candidate_mode(found: &TimedFound) -> &'static str {
     match found.format.to_ascii_lowercase().as_str() {
         "text" => "plain",
         "lrc" => "lineSynced",
+        _ if is_local(found) && !found.lyrics.lines.iter().any(|line| !line.words.is_empty()) => "lineSynced",
         _ => "karaoke",
     }
 }
@@ -517,8 +518,24 @@ pub fn from_basic(basic: jp_scraper::timed_sources::BasicFound) -> Option<TimedF
     })
 }
 
+fn is_local(found: &TimedFound) -> bool {
+    matches!(found.source.as_str(), "embedded" | "sibling")
+}
+
+fn decode_local(found: &TimedFound) -> Option<jp_lyric_format::Decoded> {
+    if !is_local(found) {
+        return None;
+    }
+    if found.source == "embedded" {
+        return Some(jp_import::embedded::decode_text(&found.raw_text));
+    }
+    jp_lyric_format::decode_str(&found.raw_text, Some(&found.format)).ok()
+}
+
 pub(crate) fn canonical(found: &TimedFound) -> String {
-    if candidate_mode(found) == "karaoke" {
+    if let Some(decoded) = decode_local(found) {
+        decoded.lrc
+    } else if candidate_mode(found) == "karaoke" {
         found.lyrics.to_enhanced_lrc()
     } else {
         found.raw_text.clone()
@@ -554,7 +571,7 @@ pub fn compatible(snapshot: &Snapshot, found: &TimedFound) -> bool {
     // Preserve adjacent/embedded line lyrics as local file content, matching
     // ordinary import. The player still bounds their display by the audio.
     // Remote candidates and all native unit clocks keep strict duration checks.
-    let local_lines = !high && matches!(found.source.as_str(), "embedded" | "sibling");
+    let local_lines = !high && is_local(found);
     if let Some(duration) = snapshot.duration.filter(|d| !local_lines && d.is_finite() && *d > 0.0) {
         let limit = (duration + 2.0) * 1000.0;
         if found.lyrics.lines.iter().any(|l| {
@@ -729,8 +746,9 @@ pub fn apply(
         "候选的正文或时间轴和本地音频不符，没有更换歌词"
     );
     let found = &pending.candidate;
-    let raw = canonical(found);
-    let parsed = jp_import::lrc::parse(&raw);
+    let decoded = decode_local(found);
+    let raw = decoded.as_ref().map(|local| local.lrc.clone()).unwrap_or_else(|| canonical(found));
+    let parsed = decoded.as_ref().map(|local| local.parsed.clone()).unwrap_or_else(|| jp_import::lrc::parse(&raw));
     ensure!(!parsed.lines.is_empty(), "候选没有可用的歌词正文");
 
     // Manual calibrations attach to the nth exact occurrence of a line, not just its text.
@@ -758,17 +776,16 @@ pub fn apply(
     archive_before(&tx, &before)?;
     jp_import::maintain::clear_lyrics(&tx, &pending.song_id)?;
     let source = source(&found.source)?;
-    let stats = jp_import::attach_lyrics_text(
-        &tx,
-        &pending.song_id,
-        &raw,
-        &source.lineage(&found.reference),
-        analyzer,
-        &before.artist,
-        &before.title,
-    )?;
-    // 候选自带的注音（AMLL 的 TTML 可能有 tts:ruby）跟着写进去：写库的行就是 `parsed` 的行
-    jp_import::attach_source_rubies(&tx, &pending.song_id, &jp_lyric_format::align_rubies(&found.lyrics, &parsed.lines))?;
+    let lineage = source.lineage(&found.reference);
+    let stats = if let Some(decoded) = &decoded {
+        jp_import::import::attach_decoded(&tx, &pending.song_id, decoded, &lineage, analyzer, &before.artist, &before.title)?
+    } else {
+        let stats = jp_import::attach_lyrics_text(
+            &tx, &pending.song_id, &raw, &lineage, analyzer, &before.artist, &before.title,
+        )?;
+        jp_import::attach_source_rubies(&tx, &pending.song_id, &jp_lyric_format::align_rubies(&found.lyrics, &parsed.lines))?;
+        stats
+    };
     let native = candidate_mode(found) == "karaoke";
     let report = serde_json::json!({"status":"validated", "mode":candidate_mode(found),"native":native,"algorithmGenerated":false,"textAgreement":if before.lines.is_empty(){None}else{Some(jp_scraper::similarity::difflib_ratio(&body_key(&before.text()),&body_key(&found.lyrics.lines.iter().map(|l|l.text.as_str()).collect::<String>())))}, "manualPreserved":manual.len(), "lineCount":parsed.lines.len()});
     tx.execute("UPDATE lyric_versions SET raw_format=?2,source_raw=?3,sync_granularity=?4,timing_origin=?5,timing_validation_json=?6 WHERE song_id=?1 AND is_current=1",params![pending.song_id,found.format,found.raw_text,if native {"unit"} else if candidate_mode(found)=="plain" {"plain"} else {"line"},if native {"native"} else {"source"},report.to_string()])?;

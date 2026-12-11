@@ -13,10 +13,12 @@ import SwiftUI
 @MainActor
 struct KaraokeLyricText: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let line: LyricLine
     let units: [LyricTimingUnit]?
     let sec: Double
     var size: CGFloat = 34
+    var artworkHighlight: Color? = nil
 
     struct Part: Identifiable, Equatable {
         var start: Int
@@ -50,7 +52,8 @@ struct KaraokeLyricText: View {
         let count = parts.last.map { $0.start + $0.chars.count } ?? 0
         let progress = (0..<count).map(progress(at:))
         let lit = progress.contains { $0 > 0 }
-        let unsung = KtvLook.unsung(style), sung = KtvLook.sung(style)
+        let unsung = KtvLook.unsung(style)
+        let sung = KtvLook.sung(style, fill: artworkHighlight)
         let mask = KtvMask(parts: parts, hasRuby: hasRuby, fonts: fonts, progress: progress, pad: metrics.pad)
         ZStack {
             // 发光垫在最底下，而且是遮罩之后再糊：唱过那层的光跟着擦到哪亮到哪，擦色的边上不会切出一条硬边
@@ -66,8 +69,8 @@ struct KaraokeLyricText: View {
             }
             // 描好边的两层合成一张，再整体往右下叠出侧面：侧面接在描边外面，不会夹进字里
             ZStack {
-                layer(parts, hasRuby, fonts, unsung, metrics)
-                if lit { layer(parts, hasRuby, fonts, sung, metrics).mask { mask } }
+                layer(parts, hasRuby, fonts, unsung, metrics, glass: !reduceTransparency)
+                if lit { layer(parts, hasRuby, fonts, sung, metrics, glass: !reduceTransparency).mask { mask } }
             }
             .compositingGroup()
             .modifier(KtvExtrude(color: unsung.shadow, steps: KaraokeStyle.extrusionSteps(metrics.depth), unit: metrics.step))
@@ -78,8 +81,8 @@ struct KaraokeLyricText: View {
         .animation(nil, value: sec)
     }
 
-    private func layer(_ parts: [Part], _ hasRuby: Bool, _ fonts: KtvFonts, _ look: KtvLook, _ metrics: KtvMetrics) -> some View {
-        KtvLayer(parts: parts, hasRuby: hasRuby, fonts: fonts, look: look, metrics: metrics).equatable()
+    private func layer(_ parts: [Part], _ hasRuby: Bool, _ fonts: KtvFonts, _ look: KtvLook, _ metrics: KtvMetrics, glass: Bool = false) -> some View {
+        KtvLayer(parts: parts, hasRuby: hasRuby, fonts: fonts, look: look, metrics: metrics, glass: glass).equatable()
     }
 
     private func progress(at index: Int) -> Double {
@@ -123,8 +126,8 @@ struct KtvLook: Equatable {
     }
     /// 整块一个颜色（填色、描边都是它）：发光用的剪影
     func silhouette(_ color: Color) -> KtvLook { .init(fill: color, stroke: color, glow: color, shadow: color) }
-    static func sung(_ s: KaraokeStyle) -> KtvLook {
-        .init(fill: Color(hex: s.sungFill), stroke: Color(hex: s.sungStroke), glow: Color(hex: s.sungGlow), shadow: Color(hex: s.shadowColor))
+    static func sung(_ s: KaraokeStyle, fill: Color?) -> KtvLook {
+        .init(fill: fill ?? Color(hex: s.sungFill), stroke: Color(hex: s.sungStroke), glow: Color(hex: s.sungGlow), shadow: Color(hex: s.shadowColor))
     }
 }
 
@@ -140,7 +143,7 @@ private struct KtvGlyphs: View {
     let parts: [KaraokeLyricText.Part]
     let hasRuby: Bool
     let fonts: KtvFonts
-    let color: Color
+    let fill: AnyShapeStyle
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
             ForEach(parts) { part in
@@ -155,7 +158,7 @@ private struct KtvGlyphs: View {
                 .fixedSize()
             }
         }
-        .foregroundStyle(color)
+        .foregroundStyle(fill)
     }
 }
 
@@ -167,6 +170,20 @@ struct KtvLayer: View, Equatable {
     let fonts: KtvFonts
     let look: KtvLook
     let metrics: KtvMetrics
+    let glass: Bool
+
+    private var glyphFill: AnyShapeStyle {
+        guard glass else { return AnyShapeStyle(look.fill) }
+        let fill = LinearGradient(
+            colors: [look.fill.opacity(0.84), look.fill.opacity(0.61)],
+            startPoint: .top, endPoint: .bottom
+        )
+        // Opposing inner shadows give each stroke a lit rim and a shaded underside.
+        let edge = min(1.6, max(0.65, metrics.step * 1.3))
+        return AnyShapeStyle(fill
+            .shadow(.inner(color: .black.opacity(0.36), radius: edge * 0.55, y: -edge))
+            .shadow(.inner(color: .white.opacity(0.56), radius: edge * 0.45, y: edge)))
+    }
 
     private var ring: [CGSize] {
         let w = metrics.stroke
@@ -189,9 +206,9 @@ struct KtvLayer: View, Equatable {
     var body: some View {
         ZStack {
             ForEach(Array(ring.enumerated()), id: \.offset) { _, offset in
-                KtvGlyphs(parts: parts, hasRuby: hasRuby, fonts: fonts, color: look.stroke).offset(offset)
+                KtvGlyphs(parts: parts, hasRuby: hasRuby, fonts: fonts, fill: AnyShapeStyle(look.stroke)).offset(offset)
             }
-            KtvGlyphs(parts: parts, hasRuby: hasRuby, fonts: fonts, color: look.fill)
+            KtvGlyphs(parts: parts, hasRuby: hasRuby, fonts: fonts, fill: glyphFill)
         }
         .padding(metrics.pad)
     }

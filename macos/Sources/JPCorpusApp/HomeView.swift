@@ -7,70 +7,79 @@ import JPCorpusModel
 @MainActor
 struct HomeView: View {
     @Environment(AppModel.self) private var app
-    @State private var home: HomeSummary?
-    @State private var cardsToday: Int?
+    private var refreshKey: [Int] { [app.libraryGeneration, app.homeVersion, app.tracksRevision] }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
-                searchButton
-                if let home {
-                    HStack(alignment: .top, spacing: 18) {
-                        continueCard(home.continueTrack)
-                            .frame(maxWidth: .infinity)
-                        VStack(alignment: .leading, spacing: 14) {
-                            todayCard(home.today, reach: home.reach)
-                            corpusCard(home.overview)
-                        }
-                        .frame(width: 300)
-                    }
-                    if !home.recentlyPlayed.isEmpty {
-                        shelf("最近播放", detail: nil) {
-                            ForEach(home.recentlyPlayed) { t in
-                                CoverTile(coverPath: t.coverPath, title: t.title, subtitle: "\(t.artist) · \(relativeTime(t.lastPlayed))") {
-                                    Task { await app.play(songId: t.songId) }
+        GeometryReader { geometry in
+            let inset: CGFloat = geometry.size.width >= 1320 ? 32 : 24
+            let width = max(0, geometry.size.width - inset * 2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    searchButton
+                    if let home = app.homeSummary {
+                        summary(home, width: width)
+                        if !home.recentlyPlayed.isEmpty {
+                            shelf("最近播放", detail: nil) {
+                                ForEach(home.recentlyPlayed) { t in
+                                    CoverTile(coverPath: t.coverPath, title: t.title, subtitle: "\(t.artist) · \(relativeTime(t.lastPlayed))") {
+                                        Task { await app.play(songId: t.songId) }
+                                    }
+                                    .contextMenu { songMenu(t.songId) }
                                 }
-                                .contextMenu { songMenu(t.songId) }
                             }
                         }
-                    }
-                    if !home.favorites.isEmpty {
-                        shelf("收藏", detail: "\(home.favorites.count) 首") {
-                            ForEach(home.favorites) { t in
-                                CoverTile(coverPath: t.coverPath, title: t.title, subtitle: t.artist) {
-                                    Task { await app.play(songId: t.id) }
+                        if !home.favorites.isEmpty {
+                            shelf("收藏", detail: "\(home.favorites.count) 首") {
+                                ForEach(home.favorites) { t in
+                                    CoverTile(coverPath: t.coverPath, title: t.title, subtitle: t.artist) {
+                                        Task { await app.play(songId: t.id) }
+                                    }
+                                    .contextMenu { songMenu(t.id) }
                                 }
-                                .contextMenu { songMenu(t.id) }
                             }
                         }
+                        if !home.recentlyAdded.isEmpty {
+                            recentlyAdded(home.recentlyAdded, width: width)
+                        }
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                     }
-                    if !home.recentlyAdded.isEmpty {
-                        recentlyAdded(home.recentlyAdded)
-                    }
-                } else {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 200)
                 }
+                .frame(width: width, alignment: .leading)
+                .padding(inset)
+                .frame(maxWidth: .infinity)
             }
-            .padding(24)
-            .frame(maxWidth: 1100, alignment: .leading)
-            .frame(maxWidth: .infinity)
         }
         .clearScrollBackground()
         .navigationTitle("首页")
-        .task(id: app.homeVersion) { await load() }
-        .task(id: app.homeVersion) {
-            let since = Int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000)
-            cardsToday = try? await app.core?.ankiNotesSince(since)
-        }
-        .task(id: app.tracks.count) { await load() }
+        .task(id: refreshKey) { await app.refreshHomeSummary() }
+        .task(id: refreshKey) { await app.refreshHomeCards() }
     }
 
-    private func load() async {
-        guard let client = app.core else { return }
-        do {
-            home = try await client.homeSummary()
-        } catch {
-            app.errorMessage = error.localizedDescription
+    @ViewBuilder
+    private func summary(_ home: HomeSummary, width: CGFloat) -> some View {
+        if width >= 1320 {
+            let statWidth = min(380, width * 0.24)
+            HStack(alignment: .top, spacing: 18) {
+                continueCard(home.continueTrack)
+                todayCard(home.today, reach: home.reach).frame(width: statWidth)
+                corpusCard(home.overview).frame(width: statWidth)
+            }
+        } else if width >= 660 {
+            HStack(alignment: .top, spacing: 18) {
+                continueCard(home.continueTrack)
+                VStack(alignment: .leading, spacing: 14) {
+                    todayCard(home.today, reach: home.reach)
+                    corpusCard(home.overview)
+                }
+                .frame(width: min(300, width * 0.41))
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 14) {
+                continueCard(home.continueTrack, coverSize: width < 430 ? 96 : 150)
+                todayCard(home.today, reach: home.reach)
+                corpusCard(home.overview)
+            }
         }
     }
 
@@ -95,12 +104,12 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func continueCard(_ c: ContinueTrack?) -> some View {
+    private func continueCard(_ c: ContinueTrack?, coverSize: CGFloat = 150) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(c?.completed == true ? "再听一遍" : "继续听").font(.app(.headline)).foregroundStyle(.secondary)
             if let c {
                 HStack(alignment: .top, spacing: 18) {
-                    CoverImage(path: c.coverPath, size: 150, cornerRadius: 12)
+                    CoverImage(path: c.coverPath, size: coverSize, cornerRadius: 12)
                         .shadow(color: .black.opacity(0.22), radius: 12, y: 5)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(c.title).font(.app(.title2).weight(.semibold)).lineLimit(2)
@@ -145,7 +154,7 @@ struct HomeView: View {
     private func todayCard(_ t: DayListening, reach: Reach) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("今天").font(.app(.headline)).foregroundStyle(.secondary)
-            if let cardsToday { Text("今天制卡 \(cardsToday) 张").font(.app(.caption)).foregroundStyle(.secondary) }
+            if let cardsToday = app.homeCardsToday { Text("今天制卡 \(cardsToday) 张").font(.app(.caption)).foregroundStyle(.secondary) }
             ProgressView(value: min(1, t.listenedSec / (app.dailyGoalMinutes * 60)))
                 .help("每日目标 \(Int(app.dailyGoalMinutes)) 分钟")
             HStack(spacing: 18) {
@@ -208,33 +217,27 @@ struct HomeView: View {
         }
     }
 
-    private func recentlyAdded(_ items: [AddedTrack]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func recentlyAdded(_ items: [AddedTrack], width: CGFloat) -> some View {
+        let size = min(112, width)
+        let spacing: CGFloat = 18
+        let capacity = max(1, Int((width + spacing) / (size + spacing)))
+        let rows = max(1, (items.count + capacity - 1) / capacity)
+        let columnCount = (items.count + rows - 1) / rows
+        let columns = Array(repeating: GridItem(.fixed(size), spacing: spacing, alignment: .topLeading),
+                            count: columnCount)
+
+        return VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "最近添加", detail: nil)
-            VStack(spacing: 0) {
-                ForEach(items) { t in
-                    Button {
-                        app.show(.song(t.songId))
-                    } label: {
-                        HStack(spacing: 12) {
-                            CoverImage(path: t.coverPath, size: 36, cornerRadius: 6)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(t.title).lineLimit(1)
-                                Text(t.artist).font(.app(.caption)).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer()
-                            Text(relativeTime(t.addedAt)).font(.app(.caption)).foregroundStyle(.tertiary)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .contentShape(Rectangle())
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
+                ForEach(items) { track in
+                    CoverTile(coverPath: track.coverPath, title: track.title, subtitle: track.artist, size: size) {
+                        app.show(.song(track.songId))
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu { songMenu(t.songId) }
-                    if t.id != items.last?.id { Divider().padding(.leading, 60) }
+                    .help(relativeTime(track.addedAt))
+                    .accessibilityHint(Text(relativeTime(track.addedAt)))
+                    .contextMenu { songMenu(track.songId) }
                 }
             }
-            .glassCard(cornerRadius: 14)
         }
     }
 

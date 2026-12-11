@@ -46,6 +46,10 @@ struct GlassWindowConfigurator: NSViewRepresentable {
 }
 
 extension View {
+    func glassControlSurface() -> some View {
+        modifier(GlassControlSurface())
+    }
+
     /// 整块区域铺毛玻璃（铺满到窗口边缘，包括标题栏下面）
     func glass(_ material: NSVisualEffectView.Material = .underWindowBackground) -> some View {
         background(GlassBackground(material: material).ignoresSafeArea())
@@ -62,8 +66,25 @@ extension View {
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(.white.opacity(0.18), lineWidth: 0.5)
+                    .allowsHitTesting(false)
             )
             .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    }
+}
+
+private struct GlassControlSurface: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        let base = Color(white: colorScheme == .dark ? 0.13 : 0.97)
+        content.background {
+            ZStack {
+                if !reduceTransparency { Rectangle().fill(.regularMaterial) }
+                base.opacity(reduceTransparency ? 1 : 0.84)
+            }
+            .ignoresSafeArea()
+        }
     }
 }
 

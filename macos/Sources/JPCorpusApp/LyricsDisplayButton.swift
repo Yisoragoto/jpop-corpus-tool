@@ -25,7 +25,9 @@ struct LyricsDisplayButton: View {
         Button { open.toggle() } label: { Image(systemName: "textformat.size") }
             .buttonStyle(PlayerGlyphStyle())
             .help("歌词显示：字体、字号与间距").accessibilityLabel("歌词显示")
-            .popover(isPresented: $open, arrowEdge: .bottom) { controls.padding(14).frame(width: 420) }
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                    controls.padding(14).frame(width: 420).glassControlSurface()
+                }
             .task(id: app.libraryURL) { await refresh() }
             .fileImporter(isPresented: $importing, allowedContentTypes: ["ttf", "otf", "ttc", "zip"].map { UTType(filenameExtension: $0) ?? UTType(importedAs: "org.jpcorpus.font.\($0)") }, allowsMultipleSelection: true) { result in
                 switch result {
@@ -71,7 +73,11 @@ struct LyricsDisplayButton: View {
         }
     }
     private func slider(_ name: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        HStack { Text(name).frame(width: 80, alignment: .leading); Slider(value: value, in: range, step: 1); Text("\(Int(value.wrappedValue))").monospacedDigit().frame(width: 26) }
+        HStack {
+            Text(name).frame(width: 80, alignment: .leading)
+            SolidThumbSlider(title: name, value: value, range: range, step: 1, commitsOnRelease: true)
+            Text("\(Int(value.wrappedValue))").monospacedDigit().frame(width: 26)
+        }
     }
     private func refresh() async {
         guard let client = app.core else { return }

@@ -50,7 +50,7 @@ struct ReleaseTimelineView: View {
         return HStack {
             TextField("筛选音乐人",text: $model.timelineQuery).textFieldStyle(.roundedBorder).frame(width: 200)
             Text("缩放").foregroundStyle(.secondary)
-            Slider(value: Binding(get: { perYear }, set: { zoomTo($0, anchor: nil) }),in: Self.zoomRange).frame(width: 160)
+            SolidThumbSlider(title: "缩放", value: Binding(get: { perYear }, set: { zoomTo($0, anchor: nil) }), range: Self.zoomRange).frame(width: 160)
                 .help("也可以双指捏合，或按住 ⌘ 滚动，以光标为中心缩放")
         }
     }

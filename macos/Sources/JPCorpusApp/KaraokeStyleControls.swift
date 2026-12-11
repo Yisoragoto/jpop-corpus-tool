@@ -20,11 +20,18 @@ struct KaraokeStyleControls: View {
         VStack(alignment: .leading, spacing: 8) {
             SettingGroup("卡拉 OK 字幕") {
                 SettingRow(icon: "paintpalette", title: "预设", description: "换预设只换颜色、描边、发光和阴影，字体和字号留着") {
-                    Picker("预设", selection: Binding(get: { style.matchingPreset }, set: { id in
-                        if let id { app.karaokeStyle = app.karaokeStyle.applying(id) }
+                    Picker("预设", selection: Binding(get: {
+                        style == style.applyingMacOSDefault ? "macOS" : style.matchingPreset?.rawValue ?? ""
+                    }, set: { id in
+                        if id == "macOS" {
+                            app.karaokeStyle = style.applyingMacOSDefault
+                        } else if let preset = KaraokeStyle.Preset(rawValue: id) {
+                            app.karaokeStyle = style.applying(preset)
+                        }
                     })) {
+                        Text("macOS").tag("macOS")
                         ForEach(KaraokeStyle.Preset.allCases) { id in
-                            Text(Self.presetLabels[id] ?? id.rawValue).tag(Optional(id))
+                            Text(Self.presetLabels[id] ?? id.rawValue).tag(id.rawValue)
                         }
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 240)

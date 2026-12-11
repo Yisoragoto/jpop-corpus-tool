@@ -316,9 +316,8 @@ enum SmokeRun {
                 await settle(0.1)
             }
             await settle(0.5)
-            shot("05d-anki", into: out, note: note)
+            let ankiShot = shot("05d-anki", into: out, note: note)
             let ankiStatus = app.anki.status
-            let ankiShot = FileManager.default.fileExists(atPath: out.appendingPathComponent("05d-anki.png").path)
             try require(ankiShot && ankiStatus?.connected == false && !(ankiStatus?.message.isEmpty ?? true), "anki-page", "connected=\(ankiStatus?.connected == true) screenshot=\(ankiShot)")
 
             // 词典：现做一本只有一个词条的 Yomitan 词典（解开的目录），经界面那条路导入，再试查「夜」
@@ -392,8 +391,7 @@ enum SmokeRun {
                         "import", "tracks.before=\(before) tracks.after=\(app.tracks.count) added=\(added)")
             app.section = .library
             await settle(2)
-            shot("09-imported-library", into: out, note: note)
-            let screenshot = FileManager.default.fileExists(atPath: out.appendingPathComponent("09-imported-library.png").path)
+            let screenshot = shot("09-imported-library", into: out, note: note)
             try require(screenshot, "imported-library", "screenshot=\(screenshot)")
             note("[step] complete status=pass")
             // 和应用内更新一样从 Task 里请求退出（见 AppQuit）
@@ -416,7 +414,9 @@ enum SmokeRun {
     }
 
     /// 每个可见窗口画一张 PNG。画整个窗框（含工具栏），不只是内容区
-    private static func shot(_ name: String, into dir: URL, note: (String) -> Void) {
+    @discardableResult
+    private static func shot(_ name: String, into dir: URL, note: (String) -> Void) -> Bool {
+        var captured = false
         let windows = NSApplication.shared.windows.filter { $0.isVisible && $0.contentView != nil }
         if windows.isEmpty { note("[step] screenshot name=\(name) visible=0") }
         for (i, window) in windows.enumerated() {
@@ -438,10 +438,13 @@ enum SmokeRun {
             } catch { note("[step] screenshot-fallback name=\(base)") }
 
             view.cacheDisplay(in: view.bounds, to: rep)
+            captured = captured || gotComposite
             if let png = rep.representation(using: .png, properties: [:]) {
-                try? png.write(to: dir.appendingPathComponent(gotComposite ? "\(base)-self.png" : "\(base).png"))
+                let file = dir.appendingPathComponent(gotComposite ? "\(base)-self.png" : "\(base).png")
+                if (try? png.write(to: file)) != nil { captured = true }
             }
             note("[step] screenshot name=\(base) width=\(Int(view.bounds.width)) height=\(Int(view.bounds.height)) composite=\(gotComposite)")
         }
+        return captured
     }
 }

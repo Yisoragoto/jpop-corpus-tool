@@ -21,7 +21,7 @@ struct CloudSettings: View {
                 Button { open.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                     .buttonStyle(.borderless).help("词云设置").accessibilityLabel("词云设置")
                     .popover(isPresented: $open) {
-                        preferences.padding(18).frame(width: 520)
+                        preferences.padding(18).frame(width: 520).glassControlSurface()
                     }
             }
         }

@@ -212,21 +212,9 @@ fn apply_lrc_inner(
     analyzer: Option<&jp_tokenizer::Analyzer>,
     saved: Option<&[crate::timed_lyrics::SavedLine]>,
     restored_from: Option<i64>,
-    original: Option<(&str,&str)>,
+    decoded: Option<&jp_lyric_format::Decoded>,
 ) -> Result<Attached> {
-    apply_with_lineage(conn, lyrics_dir, song, lrc_text, source, matched, None, analyzer, saved, restored_from, original)
-}
-
-fn stats_has_words(conn: &Connection, song_id: &str) -> Result<bool> {
-    Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM word_timings w JOIN utterances u ON u.id=w.utterance_id WHERE u.song_id=?1)",
-        [song_id],
-        |r| r.get(0),
-    )?)
-}
-
-fn stats_timed(conn: &Connection, song_id: &str) -> Result<bool> {
-    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM utterances WHERE song_id=?1 AND time_sec IS NOT NULL)", [song_id], |r| r.get(0))?)
+    apply_with_lineage(conn, lyrics_dir, song, lrc_text, source, matched, None, analyzer, saved, restored_from, decoded)
 }
 
 /// 和 [`apply_lrc_inner`] 一样，只是版本记录的来处可以照给定的写（重新挑一个已登记的来源时，
@@ -243,7 +231,7 @@ pub(crate) fn apply_with_lineage(
     analyzer: Option<&jp_tokenizer::Analyzer>,
     saved: Option<&[crate::timed_lyrics::SavedLine]>,
     restored_from: Option<i64>,
-    original: Option<(&str,&str)>,
+    decoded: Option<&jp_lyric_format::Decoded>,
 ) -> Result<Attached> {
     let lineage = lineage.unwrap_or_else(|| source.lineage(matched));
     let SongRef { id: song_id, artist, title } = song;
@@ -260,6 +248,8 @@ pub(crate) fn apply_with_lineage(
         let stats = jp_import::attach_lines(&tx, song_id, lrc_text, crate::timed_lyrics::saved_lines(lines), &lineage, analyzer, artist, title)?;
         crate::timed_lyrics::restore_timings(&tx, song_id, lines)?;
         stats
+    } else if let Some(decoded) = decoded.filter(|_| restored_from.is_none()) {
+        jp_import::import::attach_decoded(&tx, song_id, decoded, &lineage, analyzer, artist, title)?
     } else {
         jp_import::attach_lyrics_text(&tx, song_id, lrc_text, &lineage, analyzer, artist, title)?
     };
@@ -272,10 +262,14 @@ pub(crate) fn apply_with_lineage(
     if let Some(version) = restored_from {
         tx.execute("UPDATE lyric_versions SET (raw_format,source_raw,sync_granularity,timing_origin,timing_validation_json) = (SELECT raw_format,source_raw,sync_granularity,timing_origin,timing_validation_json FROM lyric_versions WHERE id=?2 AND song_id=?1) WHERE song_id=?1 AND is_current=1",params![song_id,version])?;
     }
-    if let Some((format,raw)) = original {
-        tx.execute("UPDATE lyric_versions SET raw_format=?2,source_raw=?3 WHERE song_id=?1 AND is_current=1",params![song_id,format,raw])?;
-        let precision = if stats_has_words(&tx, song_id)? { "word" } else if stats_timed(&tx, song_id)? { "line" } else { "none" };
-        jp_corpus::lyric_sources::update_current_format(&tx, song_id, format, precision, Some(raw))?;
+    if restored_from.is_some() && let Some(decoded) = decoded {
+        // Restoring a saved timing snapshot keeps its edits. Source ruby is
+        // applicable only when the restored text still matches the original.
+        let restored_text = saved.map(crate::timed_lyrics::saved_lines)
+            .unwrap_or_else(|| jp_import::lrc::parse(lrc_text).lines);
+        if restored_text.iter().map(|line| &line.text).eq(decoded.parsed.lines.iter().map(|line| &line.text)) {
+            jp_import::attach_source_rubies(&tx, song_id, &decoded.rubies)?;
+        }
     }
     // source_file 记一笔来处。存量库这一列是空的，不靠它判断有无歌词（见 `missing`），
     // 但重装、迁库时它是唯一能回答「这份歌词哪来的」的东西。
@@ -641,11 +635,12 @@ pub fn restore_version(
     let Some(raw) = raw else {
         bail!("这一版是老库补登记的，当时没有保存原文，恢复不了");
     };
-    let version_no: i64 = conn.query_row(
-        "SELECT version_no FROM lyric_versions WHERE id=?1",
+    let (version_no, format, original): (i64, String, Option<String>) = conn.query_row(
+        "SELECT version_no, raw_format, source_raw FROM lyric_versions WHERE id=?1",
         params![version_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
+    let decoded = jp_lyric_format::decode_str(original.as_deref().unwrap_or(&raw), Some(&format)).ok();
     let (artist, title) = song_names(conn, song_id)?;
     let saved = crate::timed_lyrics::version_timings(conn, song_id, version_id)?;
     apply_lrc_inner(
@@ -658,7 +653,7 @@ pub fn restore_version(
         analyzer,
         saved.as_deref(),
         Some(version_id),
-        None,
+        decoded.as_ref(),
     )
 }
 
@@ -675,8 +670,6 @@ pub fn attach_from_file(
 ) -> Result<Attached> {
     let (artist, title) = song_names(conn, song_id)?;
     let decoded = decode_file(path)?;
-    // LRC 一家入库的就是原文；逐字格式和 SRT 入库的是转换后的 LRC，原文和格式另记
-    let converted = (!decoded.format.is_lrc_family()).then(|| (decoded.format.name(), decoded.original.as_str()));
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -691,7 +684,7 @@ pub fn attach_from_file(
         analyzer,
         None,
         None,
-        converted,
+        Some(&decoded),
     )
 }
 
@@ -763,19 +756,18 @@ pub fn fill_one(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        // 逐字格式入库的是转换后的 LRC，原文和格式另记（LRC 一家 lrc 就是原文）
-        let converted = (embedded.lrc != embedded.text).then_some((embedded.format, embedded.text.as_str()));
+        let decoded = jp_import::embedded::decode_text(&embedded.text);
         return Ok(Some(apply_lrc_inner(
             conn,
             lyrics_dir,
             SongRef { id: &target.song_id, artist: &target.artist, title: &target.title },
-            &embedded.lrc,
+            &decoded.lrc,
             LyricsSource::Embedded,
             &name,
             analyzer,
             None,
             None,
-            converted,
+            Some(&decoded),
         )?));
     }
     if let Some(local) = sibling {
@@ -784,7 +776,6 @@ pub fn fill_one(
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_default();
-        let converted = (!decoded.format.is_lrc_family()).then(|| (decoded.format.name(), decoded.original.as_str()));
         return Ok(Some(apply_lrc_inner(
             conn,
             lyrics_dir,
@@ -795,7 +786,7 @@ pub fn fill_one(
             analyzer,
             None,
             None,
-            converted,
+            Some(&decoded),
         )?));
     }
 

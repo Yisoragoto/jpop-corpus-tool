@@ -52,12 +52,19 @@ public final class LibraryModel {
         }
     }
     public func loadMissing() async {
-        _ = await perform { guard let client else { return }; missing = try await client.libraryMissingAudio() }
+        _ = await perform {
+            guard let client else { return }
+            missing = try await client.libraryMissingAudio()
+            let ids = Set(missing.map(\.songId))
+            picks = picks.filter { ids.contains($0.key) }
+            repairErrors = repairErrors.filter { ids.contains($0.key) }
+        }
     }
     public func suggest(_ folder: String) async {
         _ = await perform {
             guard let client else { return }
-            let suggestions = try await client.librarySuggestRelinks(folder)
+            let ids = Set(missing.map(\.songId))
+            let suggestions = try await client.librarySuggestRelinks(folder).filter { ids.contains($0.songId) }
             for s in suggestions where picks[s.songId] == nil { picks[s.songId] = s.path }
             note = suggestions.isEmpty ? "没有找到有把握配上的文件" : "配上 \(suggestions.count) 首，其余可手动选择"
         }

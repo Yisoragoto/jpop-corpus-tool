@@ -9,7 +9,7 @@
 //! - 对账结果先给人看，确认了才写（[`apply`]）。确认时传回来的是人看过、勾选过的那几项，
 //!   不在写的时候重扫一遍——不然人看到的和真正写进去的可能不一样；但每一项落库前都重新核对。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -52,6 +52,15 @@ pub struct Suggestions {
 
 /// 推算的建议。来源表里已经有东西时返回空——那时候以用户亲手配的为准。
 pub fn suggestions(corpus: &Corpus, library_root: &Path) -> Result<Suggestions> {
+    suggestions_with(corpus, library_root, &[], |path| path.to_owned())
+}
+
+pub fn suggestions_with(
+    corpus: &Corpus,
+    library_root: &Path,
+    audio_roots: &[std::path::PathBuf],
+    local_path: impl Fn(&str) -> String,
+) -> Result<Suggestions> {
     let conn = corpus.connection();
     if !table::all(conn)?.is_empty() {
         return Ok(Suggestions { folders: Vec::new(), loose_songs: 0 });
@@ -60,15 +69,42 @@ pub fn suggestions(corpus: &Corpus, library_root: &Path) -> Result<Suggestions> 
         .prepare("SELECT audio_path FROM live_songs WHERE audio_path IS NOT NULL AND audio_path <> ''")?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
-    let folders: Vec<Suggestion> = jp_import::watched_folders(library_root, &audio_paths, &[])
+    let audio_paths: Vec<_> = audio_paths.iter().map(|path| local_path(path)).collect();
+    let mut folders: Vec<Suggestion> = audio_roots.iter().filter(|root| root.is_dir()).map(|root| Suggestion {
+        path: jp_import::scan_file_path(root),
+        recursive: true,
+        songs: 0,
+    }).collect();
+    folders.sort_by(|a, b| a.path.cmp(&b.path));
+    folders.dedup_by(|a, b| a.path == b.path);
+    let uncovered: Vec<_> = audio_paths.iter().filter(|path| {
+        !folders.iter().any(|folder| table::covers(&folder.path, true, path))
+    }).cloned().collect();
+    let ancestors: Vec<_> = audio_roots
+        .iter()
+        .filter(|root| root.is_dir())
+        .flat_map(|root| root.ancestors().skip(1))
+        .map(jp_import::scan_file_path)
+        .collect();
+    let inferred = jp_import::watched_folders(library_root, &uncovered, &ancestors)
         .into_iter()
-        .filter(|f| f.songs > 0)
         .map(|f| Suggestion {
             path: f.path.to_string_lossy().into_owned(),
             recursive: f.reason == jp_import::WatchReason::Parent || f.depth > 1,
             songs: f.songs,
-        })
-        .collect();
+        });
+    folders.extend(inferred);
+    for path in &uncovered {
+        if let Some(parent) = Path::new(path).parent().filter(|parent| parent.is_dir())
+            && !folders.iter().any(|folder| table::covers(&folder.path, folder.recursive, path))
+        {
+            folders.push(Suggestion {
+                path: jp_import::scan_file_path(parent),
+                recursive: false,
+                songs: 0,
+            });
+        }
+    }
     let as_sources: Vec<Source> = folders
         .iter()
         .enumerate()
@@ -83,19 +119,96 @@ pub fn suggestions(corpus: &Corpus, library_root: &Path) -> Result<Suggestions> 
             last_scan_error: None,
         })
         .collect();
-    let loose_songs = audio_paths.iter().filter(|p| table::owner(&as_sources, p).is_none()).count();
+    let mut loose_songs = 0;
+    for folder in &mut folders {
+        folder.songs = 0;
+    }
+    for path in &audio_paths {
+        if let Some(source) = table::owner(&as_sources, path) {
+            folders[source.id as usize].songs += 1;
+        } else {
+            loose_songs += 1;
+        }
+    }
+    folders.retain(|folder| folder.songs > 0);
     Ok(Suggestions { folders, loose_songs })
 }
 
 /// 加一个或几个文件夹（确认建议时一次加好几个），然后按路径给歌填归属。一个事务。
 pub fn add(corpus: &Corpus, folders: &[(String, bool)]) -> Result<Vec<SourceView>> {
     let tx = corpus.connection().unchecked_transaction()?;
+    let mut added = Vec::new();
     for (path, recursive) in folders {
-        table::add(&tx, path, "", *recursive)?;
+        let id = table::add(&tx, path, "", *recursive)?;
+        added.push(table::get(&tx, id)?.context("Source folder was not saved")?);
     }
+    adopt_moved_audio(&tx, &added)?;
     table::assign(&tx)?;
     tx.commit()?;
     table::list(corpus.connection())
+}
+
+/// Only adopt unique, unclaimed matches inside the folders the user selected.
+fn adopt_moved_audio(conn: &rusqlite::Connection, sources: &[Source]) -> Result<()> {
+    use jp_corpus::audio_files::path_key;
+    use jp_import::maintain::{missing_audio, relocate_audio};
+
+    let mut missing = HashMap::<_, Vec<_>>::new();
+    for song in missing_audio(conn)? {
+        if table::owner(sources, &song.audio_path).is_none()
+            && let Some(key) = relocation_key(&song.audio_path)
+        {
+            missing.entry(key).or_default().push(song.song_id);
+        }
+    }
+    if missing.is_empty() || sources.is_empty() {
+        return Ok(());
+    }
+    let in_use: HashSet<String> = conn
+        .prepare("SELECT COALESCE(audio_path,'') FROM songs")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|path| path.map(|path| path_key(&path)))
+        .collect::<rusqlite::Result<_>>()?;
+    let files: HashSet<_> = sources
+        .iter()
+        .flat_map(|source| jp_import::scan::list_audio(Path::new(&source.root_path), depth(source)))
+        .filter(|path| jp_import::scan::is_audio_file(path))
+        .map(|path| jp_import::scan_file_path(&path))
+        .collect();
+    let mut candidates = HashMap::<_, Vec<_>>::new();
+    for path in files {
+        if !in_use.contains(&path_key(&path))
+            && let Some(key) = relocation_key(&path)
+            && missing.contains_key(&key)
+        {
+            candidates.entry(key).or_default().push(path);
+        }
+    }
+    for (key, songs) in missing {
+        if let [song_id] = songs.as_slice()
+            && let Some([path]) = candidates.get(&key).map(Vec::as_slice)
+            && Path::new(path).is_file()
+            && table::owner(sources, path).is_some()
+        {
+            let old = relocate_audio(conn, song_id, path)?;
+            // Keep the original scan baseline so the first scan can detect edits made during the move.
+            conn.execute(
+                "UPDATE audio_files SET
+                    size = COALESCE((SELECT size FROM audio_files WHERE song_id=?1 AND path=?3), size),
+                    mtime = COALESCE((SELECT mtime FROM audio_files WHERE song_id=?1 AND path=?3), mtime)
+                 WHERE song_id=?1 AND path=?2",
+                rusqlite::params![song_id, path, old],
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn relocation_key(path: &str) -> Option<(String, String)> {
+    let mut parts = path.rsplit(['/', '\\']);
+    let file = parts.next().filter(|part| !part.is_empty())?;
+    let parent = parts.next().filter(|part| !part.is_empty())?;
+    Some((parent.to_lowercase(), file.to_lowercase()))
 }
 
 pub fn list(corpus: &Corpus) -> Result<Vec<SourceView>> {
@@ -443,6 +556,33 @@ mod tests {
         assert_eq!(s.loose_songs, 0);
         add(&corpus, &[(s.folders[0].path.clone(), s.folders[0].recursive)]).unwrap();
         assert!(suggestions(&corpus, &library_root).unwrap().folders.is_empty());
+    }
+
+    #[test]
+    fn adoption_keeps_numbered_files_with_their_original_tracks_and_skips_ambiguous_copies() {
+        let scratch = Scratch::new("adopt-numbered");
+        let music = scratch.0.join("music");
+        let local = music.join("artist");
+        let duplicate = music.join("duplicate").join("artist");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&duplicate).unwrap();
+        let wav = include_bytes!("../../jp-app/tests/data/formats/tone.wav");
+        for path in [local.join("001.wav"), local.join("002.wav"), local.join("003.wav"), duplicate.join("003.wav")] {
+            std::fs::write(path, wav).unwrap();
+        }
+        let original = scratch.0.join("old").join("artist");
+        let corpus = corpus(&scratch.0);
+        song(&corpus, "002", &original.join("001.wav"));
+        song(&corpus, "003", &original.join("002.wav"));
+        song(&corpus, "004", &original.join("003.wav"));
+
+        let sources = add(&corpus, &[(music.to_string_lossy().into_owned(), true)]).unwrap();
+        assert_eq!(sources[0].songs, 2);
+        let tracks = corpus.tracks(10).unwrap();
+        let path = |id: &str| Path::new(&tracks.iter().find(|track| track.id == id).unwrap().audio_path);
+        assert_eq!(path("002"), local.join("001.wav"));
+        assert_eq!(path("003"), local.join("002.wav"));
+        assert_eq!(path("004"), original.join("003.wav"));
     }
 
     #[test]

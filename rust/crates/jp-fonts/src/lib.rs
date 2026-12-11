@@ -168,6 +168,7 @@ pub struct InstalledFont {
 }
 
 /// 从 DirectWrite 给的（语言, 名字）里挑出主名和中日文别名
+#[cfg(any(windows, test))]
 fn pick_names(localized: &[(String, String)]) -> Option<InstalledFont> {
     let name = localized
         .iter()
