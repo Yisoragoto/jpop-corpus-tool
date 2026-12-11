@@ -61,6 +61,17 @@ public struct Overview: Codable, Hashable, Sendable {
     public var totalDurationSec: Double
 }
 
+/// 导航栏底部状态点上的计数（和 Windows 的 CorpusStatus 一致）：在库曲目里未分词与找不到音频的数量
+public struct CorpusStatus: Codable, Hashable, Sendable {
+    public var untokenized: Int
+    public var missingAudio: Int
+
+    public init(untokenized: Int = 0, missingAudio: Int = 0) {
+        self.untokenized = untokenized
+        self.missingAudio = missingAudio
+    }
+}
+
 // MARK: - 检索
 
 public enum MatchField: String, Codable, CaseIterable, Sendable {

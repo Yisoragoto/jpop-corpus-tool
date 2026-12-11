@@ -67,6 +67,12 @@ actor FakeCorpus: CorpusCalling {
         try decoded(TokenizerStatus.self, #"{"ready":false,"dictPath":null,"dictBytes":0,"source":"none","bundledDir":"/tmp/sudachi"}"#)
     }
     func untokenizedCount() async throws -> Int { 0 }
+    var statusResponse = CorpusStatus()
+    func setCorpusStatus(_ status: CorpusStatus) { statusResponse = status }
+    func corpusStatus() async throws -> CorpusStatus {
+        calls.append(Call(name: "corpusStatus", arguments: []))
+        return statusResponse
+    }
     func runImport(tokenize: Bool) async throws -> ImportStarted { throw FakeError.unexpected("runImport") }
     func importProgress() async throws -> JobProgress<ImportResult> {
         guard importRunning else { throw FakeError.unexpected("importProgress") }

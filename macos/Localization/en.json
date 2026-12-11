@@ -1,4 +1,12 @@
 {
+  "去语料处理设置": "Open Corpus processing settings",
+  "选文件夹或几首歌导入曲库": "Choose a folder or songs to import into the library",
+  "启动时新歌检查": "Startup new-song check",
+  "启动时检查新歌（发现未导入的音频时在状态点提示，不会自动导入）": "Check for new songs at startup (shown in the status indicator without auto-importing)",
+  "曲库是空的": "The library is empty",
+  "选择音乐文件夹或把音频拖进窗口就能导入": "Choose a music folder or drop audio files into the window to import",
+  "歌词来源与补全…": "Lyrics sources & fill…",
+  "分词词典、补分词、迁移与音频目录": "Tokenizer dictionary, re-tokenizing, migration, and audio folders",
   "管理来源文件夹": "Manage Source Folders",
   "添加文件夹时，会重新连接其中能唯一配对的失效音频路径。": "Adding a folder reconnects missing audio paths to unique matches inside it.",
  "从词首播放；没有逐字时间时从行首播放": "Play from the start of the word, or from the start of the line when word timing is unavailable",

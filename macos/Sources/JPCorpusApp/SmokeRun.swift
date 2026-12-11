@@ -355,12 +355,12 @@ enum SmokeRun {
             await settle(2.5)
             shot("06a-dictionaries", into: out, note: note)
 
-            // 刮削页：只打开看看，不点（CI 上别去打 MusicBrainz）
-            app.section = .scrape
+            // 曲库 › 整理（原刮削页）：只打开看看，不点（CI 上别去打 MusicBrainz）
+            app.openLibraryTool(.tidy)
             await settle(2)
             shot("06b-scrape", into: out, note: note)
 
-            app.section = .importer
+            app.openLibraryTool(.add)
             await settle(2)
             shot("06c-import", into: out, note: note)
 

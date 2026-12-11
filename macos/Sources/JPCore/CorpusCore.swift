@@ -139,6 +139,10 @@ public final class CorpusClient: @unchecked Sendable {
         try await perform { try $0.call("tracks", ["limit": AnyEncodable(-1)]) }
     }
 
+    public func corpusStatus() async throws -> CorpusStatus {
+        try await perform { try $0.call("corpusStatus") }
+    }
+
     public func track(_ songId: String) async throws -> Track? {
         try await perform { try $0.call("track", ["songId": AnyEncodable(songId)]) }
     }

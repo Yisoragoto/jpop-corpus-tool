@@ -14,23 +14,34 @@ struct LibraryView: View {
                 case .song(let id): SongDetailView(songId: id)
                 case .album(let album): AlbumDetailView(album: album)
                 case .person(let id): PersonDetailView(personId: id)
+                case .tool(.sources): LibrarySourcesPage()
+                case .tool(.tidy): ScrapeView()
+                case .tool(.add): ImportView()
                 }
             }
             .id(route)
             .safeAreaInset(edge: .top, spacing: 0) {
-                BackBar(title: backTitle) { if !app.libraryPath.isEmpty { app.libraryPath.removeLast() } }
+                HStack(spacing: 12) {
+                    BackBar(title: backTitle) { if !app.libraryPath.isEmpty { app.libraryPath.removeLast() } }
+                    if case .tool = route {
+                        Spacer(minLength: 0)
+                        LibraryToolButtons()
+                            .padding(.trailing, 20)
+                    }
+                }
             }
         } else { LibraryRoot() }
     }
 
-    /// 返回到哪：上一层是详情就说是专辑还是音乐人，否则回资料库
+    /// 返回到哪：上一层是详情就说是专辑还是音乐人，否则回曲库
     private var backTitle: String {
         let path = app.libraryPath
-        guard path.count > 1 else { return "资料库" }
+        guard path.count > 1 else { return "曲库" }
         switch path[path.count-2] {
         case .song: return "返回歌曲"
         case .album(let album): return album.title
         case .person: return "返回音乐人"
+        case .tool(let tool): return tool.title
         }
     }
 }
@@ -54,14 +65,20 @@ private struct LibraryRoot: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 10) {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 16) { modePicker; Spacer(minLength: 0); searchField.frame(width: 220) }
-                    VStack(alignment: .leading, spacing: 10) { modePicker; searchField }
+                    HStack(spacing: 12) {
+                        modePicker
+                        Spacer(minLength: 0)
+                        searchField.frame(width: 200)
+                        LibraryToolButtons()
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) { modePicker; Spacer(minLength: 0); LibraryToolButtons() }
+                        searchField
+                    }
                 }
-                NewSongsNotice()
             }.padding(.horizontal, 28).padding(.vertical, 10)
         }
-        .toolbar { ToolbarItem { LibraryManageButton() } }
-        .navigationTitle("资料库").navigationSubtitle("\(app.tracks.count) 首")
+        .navigationTitle("曲库").navigationSubtitle("\(app.tracks.count) 首")
     }
 
     private var modePicker: some View {
@@ -141,7 +158,19 @@ private struct SongTable: View {
                 if rows == nil {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 160)
                 } else if songs.isEmpty {
-                    ContentUnavailableView(filter.isEmpty && !lyricsOnly ? "曲库是空的，先去「导入」" : "没有匹配的歌", systemImage: "music.note")
+                    if filter.isEmpty && !lyricsOnly {
+                        VStack(spacing: 12) {
+                            ContentUnavailableView("曲库是空的", systemImage: "music.note",
+                                                   description: Text("选择音乐文件夹或把音频拖进窗口就能导入"))
+                            Button { app.openLibraryTool(.add) } label: {
+                                Label("添加音乐", systemImage: "plus")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        ContentUnavailableView("没有匹配的歌", systemImage: "music.note")
+                    }
                 } else { TrackList(tracks: songs, showArtist: true).padding(.horizontal, 28) }
             }.padding(.bottom, 28)
         }

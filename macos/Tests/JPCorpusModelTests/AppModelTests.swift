@@ -1,4 +1,5 @@
 import Foundation
+import JPCore
 import XCTest
 @testable import JPCorpusModel
 
@@ -15,6 +16,34 @@ final class AppModelTests: XCTestCase {
             app.appearance = appearance
             XCTAssertEqual(AppModel(defaults: defaults).appearance, appearance)
         }
+    }
+
+    @MainActor
+    func testNavHasSevenEntriesAndLibraryToolsRouteInsideLibrary() async throws {
+        XCTAssertEqual(SidebarItem.allCases, [.home, .search, .library, .analysis, .anki, .dictionaries, .settings])
+        let suite = "nav-tools-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let corpus = FakeCorpus()
+        await corpus.setCorpusStatus(CorpusStatus(untokenized: 3, missingAudio: 2))
+        let app = AppModel(defaults: defaults, client: corpus)
+
+        XCTAssertNil(app.activeLibraryTool)
+        app.openLibraryTool(.tidy)
+        XCTAssertEqual(app.section, .library)
+        XCTAssertEqual(app.activeLibraryTool, .tidy)
+        app.openLibraryTool(.sources)
+        XCTAssertEqual(app.activeLibraryTool, .sources)
+        XCTAssertEqual(app.libraryPath, [.tool(.sources)])
+        app.openLibraryTool(.add)
+        XCTAssertEqual(app.activeLibraryTool, .add)
+
+        app.openSettings(category: "corpus")
+        XCTAssertEqual(app.section, .settings)
+        XCTAssertEqual(app.requestedSettingsCategory, "corpus")
+
+        await app.refreshCorpusStatus()
+        XCTAssertEqual(app.corpusStatus, CorpusStatus(untokenized: 3, missingAudio: 2))
     }
 
     @MainActor
@@ -96,7 +125,8 @@ final class AppModelTests: XCTestCase {
         await model.confirmCreation(in: confirmedFolder)
         opened = await recorder.urls
         XCTAssertEqual(opened, [folder.appendingPathComponent("corpus.db")])
-        XCTAssertEqual(model.section, .importer)
+        XCTAssertEqual(model.section, .library)
+        XCTAssertEqual(model.activeLibraryTool, .add)
         XCTAssertEqual(defaults.string(forKey: "libraryFolder"), folder.path)
         XCTAssertNotNil(model.client)
     }

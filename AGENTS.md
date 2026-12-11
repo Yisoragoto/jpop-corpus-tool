@@ -1,8 +1,38 @@
+# Dual-Platform Synchronized Development (Windows Host + macOS VM)
+
+- **Shared active branch**: Keep Windows (`D:/jp_corpus/worktrees/windows-dev`)
+  and the macOS VM checkout (`~/Documents/Codex/2026-12-05/mac-https-github-com-yisoragoto-jpop/work/jpop-corpus-tool-dev`)
+  aligned on the same shared development branch (`dev/sync`; independent cross-platform
+  features such as `feat/library-package` live on their own synced topic branch).
+- **Single-entry orchestration**: Coordinate cross-platform changes from the Windows
+  host over passwordless SSH (`ssh macvm`, forwarded via Reims-Go `D:/Data/reims-go/reims-go.exe`
+  on `127.0.0.1:2222`, user `soraction`). Multi-line SSH commands from Windows
+  PowerShell must strip `\r` / base64-encode (or use the workspace helper
+  `d:/jp_corpus/.agents/skills/dual-platform-dev/scripts/Invoke-MacVM.ps1`).
+- **macOS runner & remote Codex**: Run macOS builds/tests via `../dev-macos`
+  (`status | build | run | test | rust-test`) inside the VM. For parallel or
+  complex macOS tasks, non-interactive Codex CLI is available at `~/.local/bin/codex`
+  (`codex exec`, reusing the signed-in ChatGPT Desktop session).
+- **Parity rule**: Any feature, navigation change, Rust FFI/API change, or UI
+  message change affecting both platforms must be implemented and verified on
+  **both** Windows and macOS before marking the issue complete:
+  1. Update shared Rust crates (`rust/`) and UI message tables (`app/src/locales/backend.ts`,
+     `macos/Localization/en.json`).
+  2. Implement both clients (`app/` and `macos/`), keeping navigation structure,
+     entry points, and command-palette routes in sync.
+  3. Run full Windows frontend validation (`npm run typecheck`, full `vitest run`
+     including `rustMessages.test.ts` and `i18n.test.ts`), `python3 macos/scripts/gen-l10n.py --check`,
+     macOS `dev-macos rust-test`, `dev-macos test` (XCTest + `SourceGuardTests`),
+     and update both local Dev apps in place (`Start-WindowsDev.ps1` / `dev-macos build` or `run`).
+  4. Commit and push to the shared branch (`origin/dev/sync`), then fast-forward
+     both checkouts so neither side drifts.
+
 # Windows Dev workspace
 
-- Use `D:/jp_corpus/worktrees/windows-dev` (branch `dev/windows`) for Windows
-  development on this machine. The installed app and the macOS VM workspace are
-  separate from this checkout.
+- Use `D:/jp_corpus/worktrees/windows-dev` (currently aligned on shared branch
+  `dev/sync`, alongside legacy `dev/windows`) for Windows development on this
+  machine. The installed app and the macOS VM workspace are separate from this
+  checkout.
 - Open the **JPOP Corpus Tool Dev** desktop shortcut or run
   `pwsh -ExecutionPolicy Bypass -File scripts/Start-WindowsDev.ps1` here.
   The launcher opens the existing executable and runs Vite in the background.

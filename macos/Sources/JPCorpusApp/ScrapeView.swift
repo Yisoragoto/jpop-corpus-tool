@@ -14,6 +14,7 @@ struct ScrapeView: View {
     @State private var review: [ReviewItem] = []
     @State private var message: String?
     @State private var busy = false
+    @State private var showLyrics = false
 
     private var running: Bool { job?.running == true }
 
@@ -28,6 +29,15 @@ struct ScrapeView: View {
                 actions
                 ScrapeSourcesView().disabled(running || busy)
                 if let job, job.running { progress(job) }
+                if let libJob = app.library.job, libJob.running {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(libJob.stage).font(.app(.caption)).foregroundStyle(.secondary) }
+                }
+                if let message {
+                    Text(message).font(.app(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+                if !app.library.note.isEmpty {
+                    Text(app.library.note).font(.app(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 if let lastBatch, !lastBatch.items.isEmpty { results(lastBatch) }
                 reviewSection
                 ArtistRosterView()
@@ -37,7 +47,8 @@ struct ScrapeView: View {
             .frame(maxWidth: .infinity)
         }
         .clearScrollBackground()
-        .navigationTitle("刮削")
+        .navigationTitle("整理")
+        .sheet(isPresented: $showLyrics) { LyricsLibraryView() }
         .task { await reload() }
         .task { await resumeIfRunning() }
     }
@@ -95,6 +106,26 @@ struct ScrapeView: View {
                         catch { app.errorMessage = error.localizedDescription }
                     }
                 } label: { Label("补专辑信息", systemImage: "square.stack") }
+                Divider()
+                Button { showLyrics = true } label: { Label("歌词来源与补全…", systemImage: "text.quote") }
+                Button {
+                    Task {
+                        busy = true
+                        defer { busy = false }
+                        _ = await app.library.backfillDurations()
+                        await reload()
+                        await app.reloadTracks()
+                    }
+                } label: { Label("回填缺失时长", systemImage: "clock") }
+                Button {
+                    Task {
+                        busy = true
+                        defer { busy = false }
+                        _ = await app.library.fillAlbumArtwork()
+                        await reload()
+                        await app.reloadTracks()
+                    }
+                } label: { Label("补专辑封面", systemImage: "photo.stack") }
             } label: {
                 Text("单项")
             }

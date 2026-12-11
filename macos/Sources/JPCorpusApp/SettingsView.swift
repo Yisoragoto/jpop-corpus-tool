@@ -6,7 +6,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 private enum SettingsCategory: String, CaseIterable, Identifiable {
-    case appearance, lyrics, wordcloud, dict, mining, library, system, about
+    case appearance, lyrics, wordcloud, dict, mining, corpus, system, about
 
     var id: String { rawValue }
     var title: String {
@@ -16,7 +16,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .wordcloud: return "词云"
         case .dict: return "词典"
         case .mining: return "制卡"
-        case .library: return "曲库维护"
+        case .corpus: return "语料处理"
         case .system: return "更新与系统"
         case .about: return "关于"
         }
@@ -28,7 +28,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .wordcloud: return "textformat"
         case .dict: return "character.book.closed"
         case .mining: return "rectangle.on.rectangle"
-        case .library: return "externaldrive"
+        case .corpus: return "externaldrive"
         case .system: return "arrow.triangle.2.circlepath"
         case .about: return "info.circle"
         }
@@ -40,7 +40,7 @@ private enum SettingsCategory: String, CaseIterable, Identifiable {
         case .wordcloud: return "资料库里词云的字体，以及哪些词不进词云"
         case .dict: return "导入、启用、排序 Yomitan 词典"
         case .mining: return "发到 Anki 的牌组、笔记类型和字段"
-        case .library: return "音频目录、新歌检查、补全与迁移"
+        case .corpus: return "分词词典、补分词、迁移与音频目录"
         case .system: return "检查更新、诊断报告"
         case .about: return "语料库在哪、程序的运行状态"
         }
@@ -57,7 +57,7 @@ struct SettingsView: View {
     private enum PickKind { case library, audio }
     @State private var pick = FilePickState<PickKind>()
     /// 一个视图只挂一个 sheet（SourceGuards）：用哪个由这里决定
-    private enum Sheet: String, Identifiable { case lyrics, maintenance; var id: String { rawValue } }
+    private enum Sheet: String, Identifiable { case lyrics; var id: String { rawValue } }
     @State private var sheet: Sheet?
 
     private var category: SettingsCategory { SettingsCategory(rawValue: selectedCategory) ?? .appearance }
@@ -71,10 +71,11 @@ struct SettingsView: View {
         .controlSize(.regular)
         .glass(.sidebar)
         .frame(width: embedded ? nil : 880, height: embedded ? nil : 640)
+        .onAppear { applyRequestedCategory() }
+        .onChange(of: app.requestedSettingsCategory) { _, _ in applyRequestedCategory() }
         .sheet(item: $sheet) { which in
             switch which {
             case .lyrics: LyricsLibraryView()
-            case .maintenance: LibraryMaintenanceView()
             }
         }
         .fileImporter(isPresented: $pick.isPresented, allowedContentTypes: pick.intent == .library
@@ -172,7 +173,7 @@ struct SettingsView: View {
         case .wordcloud: CloudPreferencesView()
         case .dict: DictionaryPreferencesView { navigate(to: .dictionaries) }
         case .mining: MineSettingsView()
-        case .library: librarySettings
+        case .corpus: corpusSettings
         case .system:
             UpdateSettingsView()
             DiagnosticsSettingsView()
@@ -258,28 +259,33 @@ struct SettingsView: View {
         }
     }
 
-    private var librarySettings: some View {
+    private var corpusSettings: some View {
         VStack(alignment: .leading, spacing: 24) {
-            maintenanceSettings
+            SettingGroup("分词") {
+                TokenizerCard(model: app.importer, onPickDictionary: {
+                    Task {
+                        if let url = await OpenPanels.chooseTokenizerDictionary(), let client = app.client {
+                            await app.importer.installDictionary(from: url, client: client)
+                            await app.refreshCorpusStatus()
+                        }
+                    }
+                })
+                .padding(12)
+                .task(id: [app.libraryGeneration, app.tracksRevision]) {
+                    if let client = app.client { await app.importer.refresh(client) }
+                }
+            }
+            MigrationSection()
             audioSettings
         }
     }
 
-    private var maintenanceSettings: some View {
-        @Bindable var app = app
-        return SettingGroup("补齐与修复") {
-            SettingRow(icon: "music.note.list", title: "启动时检查新歌", description: "发现未导入的音频时提示，不会自动导入") {
-                Toggle("启动时检查新歌", isOn: $app.autoCheckNewSongs).toggleStyle(.switch)
-            }
-            SettingDivider()
-            SettingRow(icon: "externaldrive", title: "资料库管理", description: "歌曲、音频、成员、维护与迁移") {
-                Button("管理…") { sheet = .maintenance }
-            }.disabled(app.core == nil)
-            SettingDivider()
-            SettingRow(icon: "text.alignleft", title: "歌词来源与补全", description: "歌词来源、批量补全与逐首预览") {
-                Button("管理…") { sheet = .lyrics }
-            }.disabled(app.core == nil)
+    private func applyRequestedCategory() {
+        guard let target = app.requestedSettingsCategory else { return }
+        if SettingsCategory(rawValue: target) != nil {
+            selectedCategory = target
         }
+        app.requestedSettingsCategory = nil
     }
 
     private var audioSettings: some View {
@@ -302,7 +308,10 @@ struct SettingsView: View {
                 }
                 SettingDivider()
                 SettingRow(icon: "square.and.arrow.down", title: "导入新歌", description: "音频目录只用于查找已在库里的曲目") {
-                    Button("去导入") { navigate(to: .importer) }.disabled(app.client == nil)
+                    Button("添加音乐") {
+                        app.openLibraryTool(.add)
+                        if !embedded { dismiss() }
+                    }.disabled(app.client == nil)
                 }
             }
             if app.audioRoots.isEmpty { SettingNote("尚未添加音频目录。库中原来的音频路径仍然有效。") }

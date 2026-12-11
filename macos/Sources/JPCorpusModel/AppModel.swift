@@ -7,7 +7,7 @@ public enum AppAppearance: String, CaseIterable {
 }
 
 public enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
-    case home, search, library, analysis, importer, scrape, dictionaries, anki, settings
+    case home, search, library, analysis, anki, dictionaries, settings
     public var id: String { rawValue }
 
     public var title: String {
@@ -16,11 +16,9 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .search: return "检索"
         case .library: return "曲库"
         case .analysis: return "分析"
-        case .dictionaries: return "词典"
-        case .scrape: return "刮削"
-        case .importer: return "导入"
-        case .settings: return "设置"
         case .anki: return "Anki"
+        case .dictionaries: return "词典"
+        case .settings: return "设置"
         }
     }
 
@@ -30,20 +28,41 @@ public enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .search: return "text.magnifyingglass"
         case .library: return "music.note.list"
         case .analysis: return "chart.bar.xaxis"
-        case .dictionaries: return "character.book.closed"
-        case .scrape: return "wand.and.stars"
-        case .importer: return "square.and.arrow.down"
-        case .settings: return "gearshape"
         case .anki: return "rectangle.on.rectangle"
+        case .dictionaries: return "character.book.closed"
+        case .settings: return "gearshape"
         }
     }
 }
 
-/// 曲库页里能推进去的详情页。首页、全库搜索、歌词面板也往这里推
+/// 曲库内的三个管理工具视图（#60，和 Windows LibraryTool 一致）：来源、整理（原刮削）、添加音乐（原导入）
+public enum LibraryTool: String, CaseIterable, Identifiable, Hashable {
+    case sources, tidy, add
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .sources: return "来源"
+        case .tidy: return "整理"
+        case .add: return "添加音乐"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .sources: return "folder"
+        case .tidy: return "wand.and.stars"
+        case .add: return "plus"
+        }
+    }
+}
+
+/// 曲库页里能推进去的详情页或工具视图。首页、全库搜索、歌词面板和状态点也往这里推
 public enum LibraryRoute: Hashable {
     case song(String)
     case album(Album)
     case person(Int64)
+    case tool(LibraryTool)
 }
 
 /// 别处要求分析页只看一部分歌（歌手页的「分析这个人的歌」）
@@ -148,6 +167,9 @@ public final class AppModel {
     public private(set) var tracksRevision = 0
     public private(set) var homeSummary: HomeSummary?
     public private(set) var homeCardsToday: Int?
+    public private(set) var corpusStatus: CorpusStatus?
+    /// 别处要求打开设置页并定位到指定分类（例如状态点「N 首没分词」→ 语料处理）
+    public var requestedSettingsCategory: String?
     public private(set) var searchSuggestions: [WordFrequency] = []
     private var suggestionsRevision: [Int]?
     public var appearance: AppAppearance {
@@ -353,7 +375,7 @@ public final class AppModel {
     public func confirmCreation(in folder: URL) async {
         pendingCreationURL = nil
         await createOrOpen(folder: folder)
-        if errorMessage == nil { section = .importer }
+        if errorMessage == nil { openLibraryTool(.add) }
     }
 
     public func cancelCreation() { pendingCreationURL = nil }
@@ -412,6 +434,7 @@ public final class AppModel {
             libraryGeneration += 1
             homeSummary = nil
             homeCardsToday = nil
+            corpusStatus = nil
             searchSuggestions = []
             suggestionsRevision = nil
             client = next
@@ -426,6 +449,7 @@ public final class AppModel {
             defaults.set(folder.path, forKey: Keys.library)
             defaults.set(database, forKey: Keys.database)
             if autoCheckNewSongs && library.client != nil { Task { await library.checkNewAudio() } }
+            Task { await refreshCorpusStatus() }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -463,7 +487,37 @@ public final class AppModel {
 
     public func createLibrary() async {
         await createOrOpen(folder: Self.defaultLibraryFolder)
-        if errorMessage == nil { section = .importer }
+        if errorMessage == nil { openLibraryTool(.add) }
+    }
+
+    /// 当前曲库里打开的管理工具（来源 / 整理 / 添加音乐），未打开时为 nil
+    public var activeLibraryTool: LibraryTool? {
+        guard section == .library, case .tool(let tool) = libraryPath.last else { return nil }
+        return tool
+    }
+
+    /// 打开曲库内的管理工具视图（来源 / 整理 / 添加音乐）
+    public func openLibraryTool(_ tool: LibraryTool) {
+        section = .library
+        libraryPath = [.tool(tool)]
+    }
+
+    /// 跳转到设置页并定位到指定分类（如 `corpus` 语料处理）
+    public func openSettings(category: String) {
+        requestedSettingsCategory = category
+        section = .settings
+    }
+
+    /// 刷新导航栏底部状态点计数（未分词、找不到音频）
+    public func refreshCorpusStatus() async {
+        guard let client else {
+            corpusStatus = nil
+            return
+        }
+        let generation = libraryGeneration
+        if let status = try? await client.corpusStatus(), !Task.isCancelled, generation == libraryGeneration {
+            corpusStatus = status
+        }
     }
 
     /// 来源文件夹写过库之后：曲库、首页跟着重读
@@ -516,8 +570,10 @@ public final class AppModel {
 
     public func reloadTracks() async {
         guard let client else { return }
-        do { updateTracks(try await client.tracks()) }
-        catch { errorMessage = error.localizedDescription }
+        do {
+            updateTracks(try await client.tracks())
+            await refreshCorpusStatus()
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func updateTracks(_ tracks: [Track]) {

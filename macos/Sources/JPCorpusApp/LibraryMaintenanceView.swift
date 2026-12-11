@@ -3,15 +3,111 @@ import UniformTypeIdentifiers
 import JPCore
 import JPCorpusModel
 
+/// 曲库页头右侧的三个管理工具入口（#60，对齐 Windows 曲库命令栏）：来源、整理、添加音乐
+@MainActor
+struct LibraryToolButtons: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        HStack(spacing: 6) {
+            toolButton(.sources, help: "来源：曲库从哪些文件夹读歌")
+            toolButton(.tidy, help: "整理：识别、封面、歌词、时长")
+            Button {
+                app.openLibraryTool(.add)
+            } label: {
+                Label(LibraryTool.add.title, systemImage: LibraryTool.add.symbol)
+                    .font(.app(.callout).weight(.medium))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
+            .help("选文件夹或几首歌导入曲库")
+        }
+        .fixedSize()
+    }
+
+    private func toolButton(_ tool: LibraryTool, help: String) -> some View {
+        let active = app.activeLibraryTool == tool
+        return Button {
+            if active {
+                app.libraryPath = []
+            } else {
+                app.openLibraryTool(tool)
+            }
+        } label: {
+            Label(tool.title, systemImage: tool.symbol)
+                .font(.app(.callout).weight(active ? .semibold : .regular))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(active ? Color.accentColor.opacity(0.16) : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .foregroundStyle(active ? Color.accentColor : Color.primary)
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// 曲库 › 来源（#60，和 Windows LibraryPage sources-pane 一致）：
+/// 来源文件夹对账 + 找不到音频的歌 + 启动检查新歌与旧监听目录。
+@MainActor
+struct LibrarySourcesPage: View {
+    @Environment(AppModel.self) private var app
+    @State private var repairOpen = false
+
+    var body: some View {
+        @Bindable var app = app
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                LibrarySourcesView(embedded: true)
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("找不到音频的歌").font(.app(.title3).bold())
+                        if !app.library.missing.isEmpty {
+                            Text("\(app.library.missing.count) 首")
+                                .font(.app(.callout))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(repairOpen ? "收起" : "找回…") { repairOpen.toggle() }
+                    }
+                    if app.library.missing.isEmpty && !repairOpen {
+                        Text("所有曲目的音频文件都在。")
+                            .font(.app(.callout))
+                            .foregroundStyle(.secondary)
+                    }
+                    if repairOpen {
+                        AudioRepairView()
+                            .frame(minHeight: 220, maxHeight: 340)
+                    }
+                }
+                Divider()
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("启动时新歌检查").font(.app(.title3).bold())
+                    Toggle("启动时检查新歌（发现未导入的音频时在状态点提示，不会自动导入）", isOn: $app.autoCheckNewSongs)
+                        .toggleStyle(.switch)
+                    WatchedFoldersView(embedded: true)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 960, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+        .clearScrollBackground()
+        .navigationTitle("来源")
+        .task(id: app.library.version) { await app.library.loadMissing() }
+    }
+}
+
 @MainActor
 struct LibraryManageButton: View {
-    @State private var open = false
+    @Environment(AppModel.self) private var app
     var body: some View {
-        Button { open = true } label: {
-            Label("来源文件夹", systemImage: "folder")
+        Button { app.openLibraryTool(.sources) } label: {
+            Label("来源", systemImage: "folder")
         }
-        .help("资料库管理")
-        .sheet(isPresented: $open) { LibraryMaintenanceView() }
+        .help("来源：曲库从哪些文件夹读歌")
     }
 }
 
@@ -88,43 +184,52 @@ struct AudioRepairView: View {
 
 @MainActor
 struct WatchedFoldersView: View {
+    var embedded = false
     var openSources: (() -> Void)? = nil
     @Environment(AppModel.self) private var app
     private var model: LibraryModel { app.library }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if let openSources { Button("管理来源文件夹", action: openSources) }
-                NewSongsNotice()
-                Button(model.checkingNewAudio ? "正在查…" : "重新检查新歌") { Task { await model.checkNewAudio() } }.disabled(model.busy || model.checkingNewAudio)
-                if let found = model.found {
-                    let unknown = found.scan.items.filter { $0.action.kind != .alreadyImported }
-                    if !unknown.isEmpty {
-                        Button("查看这 \(unknown.count) 个文件的计划") {
-                            Task {
-                                guard let client = app.client else { return }
-                                await app.importer.scan(unknown.map { URL(fileURLWithPath: $0.path) }, client: client)
-                                app.section = .importer
-                            }
-                        }.disabled(app.importer.importing || app.importer.scanning)
-                    }
-                    ForEach(found.folders, id: \.path) { folder in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(folder.path).textSelection(.enabled)
-                                Text("\(why(folder.reason)) · 深度 \(folder.depth) · 库中 \(folder.songs) 首 · 未知 \(folder.unknown) 个 · 新歌 \(folder.new) 首").font(.app(.caption)).foregroundStyle(.secondary)
-                            }
-                            Spacer(); Button("别再看") { Task { await model.ignoreFolder(folder.path) } }
+        Group {
+            if embedded {
+                content
+            } else {
+                ScrollView { content }
+            }
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let openSources { Button("管理来源文件夹", action: openSources) }
+            NewSongsNotice()
+            Button(model.checkingNewAudio ? "正在查…" : "重新检查新歌") { Task { await model.checkNewAudio() } }.disabled(model.busy || model.checkingNewAudio)
+            if let found = model.found {
+                let unknown = found.scan.items.filter { $0.action.kind != .alreadyImported }
+                if !unknown.isEmpty {
+                    Button("查看这 \(unknown.count) 个文件的计划") {
+                        Task {
+                            guard let client = app.client else { return }
+                            await app.importer.scan(unknown.map { URL(fileURLWithPath: $0.path) }, client: client)
+                            app.openLibraryTool(.add)
                         }
+                    }.disabled(app.importer.importing || app.importer.scanning)
+                }
+                ForEach(found.folders, id: \.path) { folder in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(folder.path).textSelection(.enabled)
+                            Text("\(why(folder.reason)) · 深度 \(folder.depth) · 库中 \(folder.songs) 首 · 未知 \(folder.unknown) 个 · 新歌 \(folder.new) 首").font(.app(.caption)).foregroundStyle(.secondary)
+                        }
+                        Spacer(); Button("别再看") { Task { await model.ignoreFolder(folder.path) } }
                     }
                 }
-                ForEach(model.ignores.folders, id: \.self) { path in
-                    HStack { Text(path).foregroundStyle(.secondary); Spacer(); Button("恢复检查") { Task { await model.restoreFolder(path) } } }
-                }
-                if !model.ignores.files.isEmpty {
-                    Text("已忽略 \(model.ignores.files.count) 个文件").font(.app(.caption))
-                    Button("清除文件忽略清单") { model.ignores.files = []; Task { await model.checkNewAudio() } }
-                }
+            }
+            ForEach(model.ignores.folders, id: \.self) { path in
+                HStack { Text(path).foregroundStyle(.secondary); Spacer(); Button("恢复检查") { Task { await model.restoreFolder(path) } } }
+            }
+            if !model.ignores.files.isEmpty {
+                Text("已忽略 \(model.ignores.files.count) 个文件").font(.app(.caption))
+                Button("清除文件忽略清单") { model.ignores.files = []; Task { await model.checkNewAudio() } }
             }
         }
     }
@@ -169,7 +274,7 @@ struct NewSongsNotice: View {
     private func review() async {
         guard let client = app.client else { return }
         await app.importer.scan(items.map { URL(fileURLWithPath: $0.path) }, client: client)
-        app.section = .importer
+        app.openLibraryTool(.add)
     }
     private func directImport() async {
         guard let client = app.client else { return }
@@ -204,6 +309,63 @@ struct NewSongsNotice: View {
                 try await Task.sleep(for: .milliseconds(350))
             }
         } catch { model.errorMessage = error.localizedDescription; lyricsNote = "" }
+    }
+}
+
+/// 从另一个语料库迁移（放在「设置 › 语料处理」里，和 Windows MigrateCard 一致）
+@MainActor
+struct MigrationSection: View {
+    @Environment(AppModel.self) private var app
+    @State private var picking = false
+    private var model: LibraryModel { app.library }
+    var body: some View {
+        @Bindable var m = model
+        SettingGroup("从另一个库迁移") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("从另一个库迁移").font(.app(.body).weight(.medium))
+                        Text("音频文件不复制，仍指向原处。封面、照片、歌词和分词词典会复制；已有曲目跳过。")
+                            .font(.app(.caption)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("选择源语料库…") { picking = true }
+                        .disabled(app.core == nil)
+                }
+                if let plan = model.migrationPlan {
+                    Divider()
+                    Text(model.migrationSource).font(.app(.caption)).textSelection(.enabled)
+                    Text("源库 \(plan.sourceSongs) 首 · 新增 \(plan.newSongs) 首 · 重复 \(plan.duplicateSongs) 首\n\(plan.lyricLines) 行歌词 · \(plan.tokens) 词 · \(plan.people) 人 · \(plan.albums) 张专辑\n\(plan.plays) 条播放 · \(plan.favorites) 条收藏 · \(plan.corrections) 条校正 · \(plan.dictTerms) 条词典词条")
+                        .font(.app(.callout))
+                    ForEach(plan.samples, id: \.self) { Text($0).font(.app(.caption)).foregroundStyle(.secondary) }
+                    Toggle("迁移收听记录和收藏", isOn: $m.migrationOptions.history)
+                    Toggle("迁移词典", isOn: $m.migrationOptions.dictionaries)
+                    if plan.targetHasDictionaries { Text("当前库已有词典表，不会覆盖。").font(.app(.caption)).foregroundStyle(.secondary) }
+                    Button("确认迁移") { Task { _ = await model.migrateConfirmed() } }
+                        .buttonStyle(.borderedProminent)
+                }
+                if let job = model.job, job.running {
+                    HStack(spacing: 8) { ProgressView().controlSize(.small); Text(job.stage).font(.app(.caption)) }
+                }
+                if !model.note.isEmpty { Text(model.note).font(.app(.caption)).textSelection(.enabled) }
+                if let error = model.errorMessage { Text(error).font(.app(.caption)).foregroundStyle(.orange).textSelection(.enabled) }
+            }
+            .padding(14)
+        }
+        .disabled(model.busy || model.job?.running == true)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            switch result {
+            case .failure(let error): model.errorMessage = error.localizedDescription
+            case .success(let url): Task { await model.previewMigration(url.path) }
+            }
+        }
+        .onChange(of: model.version) { _, _ in Task { await app.reloadTracks(); app.homeVersion += 1 } }
+        .task {
+            repeat {
+                await model.pollJob()
+                try? await Task.sleep(for: .milliseconds(350))
+            } while !Task.isCancelled
+        }
     }
 }
 

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// 扫描只对账，确认了才写库；移出的歌在下面「已移出的歌」里恢复或彻底删除。确认都在行内，不弹窗
 @MainActor
 struct LibrarySourcesView: View {
+    var embedded = false
     @Environment(AppModel.self) private var app
     /// 正在确认移除哪个文件夹；`hard` 是第二步「彻底删除」
     @State private var removing: (id: Int64, hard: Bool)?
@@ -15,35 +16,12 @@ struct LibrarySourcesView: View {
     private var model: LibrarySourcesModel { app.sources }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("来源文件夹").font(.app(.title3).bold())
-                    Text("扫描只对账，确认了才写库").font(.app(.caption)).foregroundStyle(.secondary)
-                    Text("添加文件夹时，会重新连接其中能唯一配对的失效音频路径。")
-                        .font(.app(.caption)).foregroundStyle(.secondary)
-                }
-                if model.sources.isEmpty {
-                    if model.loaded { emptyState }
-                } else {
-                    ForEach(model.sources) { source in sourceRow(source) }
-                    Button("添加文件夹…") { Task { await pickFolders() } }
-                        .help("也可以把文件夹拖进窗口")
-                        .disabled(model.busy != nil)
-                }
-                if !model.note.isEmpty {
-                    Text(model.note).font(.app(.caption)).textSelection(.enabled)
-                }
-                if let error = model.errorMessage {
-                    Text(error).font(.app(.caption)).foregroundStyle(.orange).textSelection(.enabled)
-                }
-                if !model.removed.isEmpty {
-                    Divider()
-                    removedSection
-                }
+        Group {
+            if embedded {
+                content
+            } else {
+                ScrollView { content }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 4)
         }
         .overlay {
             if dropping {
@@ -59,6 +37,37 @@ struct LibrarySourcesView: View {
             return true
         } isTargeted: { dropping = $0 }
         .task(id: app.library.version) { await model.reload() }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("来源文件夹").font(.app(.title3).bold())
+                Text("扫描只对账，确认了才写库").font(.app(.caption)).foregroundStyle(.secondary)
+                Text("添加文件夹时，会重新连接其中能唯一配对的失效音频路径。")
+                    .font(.app(.caption)).foregroundStyle(.secondary)
+            }
+            if model.sources.isEmpty {
+                if model.loaded { emptyState }
+            } else {
+                ForEach(model.sources) { source in sourceRow(source) }
+                Button("添加文件夹…") { Task { await pickFolders() } }
+                    .help("也可以把文件夹拖进窗口")
+                    .disabled(model.busy != nil)
+            }
+            if !model.note.isEmpty {
+                Text(model.note).font(.app(.caption)).textSelection(.enabled)
+            }
+            if let error = model.errorMessage {
+                Text(error).font(.app(.caption)).foregroundStyle(.orange).textSelection(.enabled)
+            }
+            if !model.removed.isEmpty {
+                Divider()
+                removedSection
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 4)
     }
 
     // MARK: - 还没有来源
@@ -314,11 +323,11 @@ struct LibrarySourcesView: View {
         return path.hasPrefix(root)
     }
 
-    /// 新文件不在这里导入：拿去导入页走一遍复核
+    /// 新文件不在这里导入：拿去「曲库 › 添加音乐」走一遍复核
     private func sendToImport(_ newFiles: [String]) async {
         guard let client = app.client else { return }
         await app.importer.scan(newFiles.map { URL(fileURLWithPath: $0) }, client: client)
-        app.section = .importer
+        app.openLibraryTool(.add)
     }
 }
 

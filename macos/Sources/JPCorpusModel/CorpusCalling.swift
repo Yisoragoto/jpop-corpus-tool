@@ -33,6 +33,7 @@ public protocol CorpusCalling: AnyObject, Sendable {
     func songProfile(_ songId: String, limit: Int) async throws -> SongProfile
     func performers() async throws -> [PersonSummary]
     func overview() async throws -> Overview
+    func corpusStatus() async throws -> CorpusStatus
     func dictionaries() async throws -> [DictionaryInfo]
     func lookup(_ text: String) async throws -> LookupText
 }
@@ -59,5 +60,9 @@ public extension CorpusCalling {
 
     func songProfile(_ songId: String) async throws -> SongProfile {
         try await songProfile(songId, limit: 12)
+    }
+
+    func corpusStatus() async throws -> CorpusStatus {
+        CorpusStatus()
     }
 }

@@ -75,11 +75,9 @@ struct ContentView: View {
                             case .search: SearchView()
                             case .library: LibraryView()
                             case .analysis: AnalysisView()
-                            case .dictionaries: DictionaryView()
-                            case .scrape: ScrapeView()
-                            case .importer: ImportView()
-                            case .settings: SettingsView(embedded: true)
                             case .anki: AnkiView()
+                            case .dictionaries: DictionaryView()
+                            case .settings: SettingsView(embedded: true)
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -130,6 +128,15 @@ struct ContentView: View {
                 }
                 .background {
                     if !showsCoverWall { GlassBackground(material: .sidebar).ignoresSafeArea() }
+                }
+                // 拖进主窗口：文件夹或音频文件直接进入「曲库 › 添加音乐」扫描（来源页挂载时留给它自己接）
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard app.activeLibraryTool != .sources, let client = app.client else { return false }
+                    let fileURLs = urls.filter(\.isFileURL)
+                    guard !fileURLs.isEmpty else { return false }
+                    app.openLibraryTool(.add)
+                    Task { await app.importer.scan(fileURLs, client: client) }
+                    return true
                 }
             }
         }

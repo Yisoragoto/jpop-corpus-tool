@@ -42,8 +42,8 @@ struct AppShell<Detail: View>: View {
     }
 
     static var groups: [NavGroup] {
-        [NavGroup(title: "媒体库", items: [.home, .library, .search, .analysis]),
-         NavGroup(title: "工具", items: [.importer, .scrape, .dictionaries, .anki])]
+        [NavGroup(title: "媒体库", items: [.home, .search, .library, .analysis]),
+         NavGroup(title: "工具", items: [.anki, .dictionaries])]
     }
 
     static var allItems: [SidebarItem] { groups.flatMap { $0.items } }
@@ -118,6 +118,7 @@ struct AppShell<Detail: View>: View {
                 ForEach(group.items) { item in railItem(item) }
             }
             Spacer(minLength: 12)
+            CorpusStatusButton(compact: false)
             railItem(.settings)
             Button { app.showLibraryPicker = true } label: {
                 LibraryBadge()
@@ -182,11 +183,14 @@ struct AppShell<Detail: View>: View {
             Spacer(minLength: 0)
         }
         .overlay(alignment: .trailing) {
-            barItem(.settings, label: false)
-                .padding(4)
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
-                .padding(.trailing, 14)
+            HStack(spacing: 4) {
+                CorpusStatusButton(compact: true)
+                barItem(.settings, label: false)
+            }
+            .padding(4)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+            .padding(.trailing, 14)
         }
         .padding(.horizontal, 14)
         .frame(height: Self.barHeight)
@@ -246,5 +250,120 @@ struct LibraryBadge: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .contentShape(Rectangle())
+    }
+}
+
+/// 导航栏底部 / 顶栏右侧的统一状态点（#60，和 Windows CorpusStatus 一致）：
+/// 汇总新歌、找不到音频、未分词三项待处理数；全为 0 时隐藏。
+@MainActor
+private struct CorpusStatusButton: View {
+    @Environment(AppModel.self) private var app
+    let compact: Bool
+    @State private var open = false
+
+    private struct StatusEntry: Identifiable {
+        let id: String
+        let count: Int
+        let label: String
+        let action: () -> Void
+    }
+
+    private var newSongItems: [PlanItem] {
+        app.library.found.map { NewSongs.newItems($0.scan) } ?? []
+    }
+
+    private var entries: [StatusEntry] {
+        var list: [StatusEntry] = []
+        let newCount = newSongItems.count
+        if newCount > 0 {
+            list.append(StatusEntry(id: "new", count: newCount, label: "\(newCount) 首新歌") {
+                let urls = newSongItems.map { URL(fileURLWithPath: $0.path) }
+                app.openLibraryTool(.add)
+                Task {
+                    if let client = app.client {
+                        await app.importer.scan(urls, client: client)
+                    }
+                }
+            })
+        }
+        let missing = app.corpusStatus?.missingAudio ?? 0
+        if missing > 0 {
+            list.append(StatusEntry(id: "audio", count: missing, label: "\(missing) 首找不到音频") {
+                app.openLibraryTool(.sources)
+            })
+        }
+        let untokenized = app.corpusStatus?.untokenized ?? 0
+        if untokenized > 0 {
+            list.append(StatusEntry(id: "tokens", count: untokenized, label: "\(untokenized) 首没分词") {
+                app.openSettings(category: "corpus")
+            })
+        }
+        return list
+    }
+
+    private var total: Int { entries.reduce(0) { $0 + $1.count } }
+
+    var body: some View {
+        Group {
+            if !entries.isEmpty {
+                Button { open.toggle() } label: {
+                    if compact {
+                        HStack(spacing: 4) {
+                            Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            Text("\(total)").font(.app(.caption).monospacedDigit().weight(.medium))
+                        }
+                        .padding(.horizontal, 9)
+                        .frame(height: 32)
+                        .contentShape(Capsule())
+                    } else {
+                        HStack(spacing: 9) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "bell")
+                                    .font(.appSystem(size: 14, weight: .medium))
+                                    .frame(width: 20)
+                                Circle().fill(Color.orange).frame(width: 6, height: 6).offset(x: 1, y: -1)
+                            }
+                            Text("待处理").lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text("\(total)")
+                                .font(.app(.caption).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .contentShape(Rectangle())
+                    }
+                }
+                .buttonStyle(.plain)
+                .help(entries.map { L10n.t($0.label) }.joined(separator: " · "))
+                .popover(isPresented: $open, arrowEdge: compact ? .bottom : .trailing) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(entries) { entry in
+                            Button {
+                                open = false
+                                entry.action()
+                            } label: {
+                                HStack {
+                                    Text(entry.label)
+                                    Spacer(minLength: 16)
+                                    Image(systemName: "chevron.right")
+                                        .font(.app(.caption2))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(8)
+                    .frame(minWidth: 200)
+                }
+            }
+        }
+        .task(id: [app.libraryGeneration, app.tracksRevision, app.library.version]) {
+            await app.refreshCorpusStatus()
+        }
     }
 }

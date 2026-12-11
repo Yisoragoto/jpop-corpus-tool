@@ -3,12 +3,13 @@ import JPCorpusModel
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// 导入页：选音频 / 歌词所在的文件夹 → 看计划 → 导入（带进度、可以停）
+/// 曲库 › 添加音乐（原导入页，#60）：选文件夹 / 选几首歌 / 直接拖入 → 看计划 → 导入（带进度、可以停）
 @MainActor
 struct ImportView: View {
     @Environment(AppModel.self) private var app
     private var model: ImportModel { app.importer }
     @State private var pick = FilePickState<ImportPickKind>()
+    @State private var dropping = false
 
     private var allowedTypes: [UTType] {
         pick.intent == .files ? [.audio] : [.folder]
@@ -18,17 +19,19 @@ struct ImportView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 openExistingBar
-                TokenizerCard(model: model, onPickDictionary: {
-                    Task {
-                        if let url = await OpenPanels.chooseTokenizerDictionary(), let client = app.client {
-                            await model.installDictionary(from: url, client: client)
-                        }
+                if let status = model.tokenizer, !status.ready {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+                        Text("还没有分词词典，这次不分词")
+                            .font(.app(.callout))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("去语料处理设置") { app.openSettings(category: "corpus") }
                     }
-                })
-                sourceBar
-                if app.client != nil {
-                    DisclosureGroup("语料库文件夹") { WatchedFoldersView().frame(height: 180) }
+                    .padding(10)
+                    .glassCard(cornerRadius: 10)
                 }
+                sourceBar
                 if let job = model.importJob, job.running {
                     progress(job)
                 } else if let result = model.lastResult {
@@ -40,19 +43,20 @@ struct ImportView: View {
             if let plan = model.plan {
                 PlanTable(plan: plan)
             } else {
-                ContentUnavailableView(
-                    "选择音乐文件夹",
-                    systemImage: "square.and.arrow.down.on.square",
-                    description: Text("音频（FLAC、MP3、M4A、WAV…）旁边放同名的 .lrc，歌词会一起导进来；\n音频里内嵌的歌词也认。先看计划，确认了才写库。")
-                )
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                emptyDropZone
             }
         }
-        // 顶部对齐：不加的话整列在窗口里垂直居中，词典提示和按钮掉到中间，上面空一大块
+        // 顶部对齐：不加的话整列在窗口里垂直居中，提示和按钮掉到中间，上面空一大块
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .navigationTitle("导入")
+        .navigationTitle("添加音乐")
         .navigationSubtitle(app.libraryURL?.path ?? "")
         .task { if let client = app.client { await model.refresh(client) } }
+        .dropDestination(for: URL.self) { urls, _ in
+            let fileURLs = urls.filter(\.isFileURL)
+            guard !fileURLs.isEmpty, let client = app.client else { return false }
+            Task { await model.scan(fileURLs, client: client) }
+            return true
+        } isTargeted: { dropping = $0 }
         .fileImporter(isPresented: $pick.isPresented, allowedContentTypes: allowedTypes, allowsMultipleSelection: pick.intent != .dictionary) { result in
             let kind = pick.finish()
             switch result {
@@ -67,6 +71,44 @@ struct ImportView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
+    }
+
+    /// 可点击、可直接拖入的选歌卡片（#60：不再是不可交互的静态占位）
+    private var emptyDropZone: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.and.arrow.down.on.square")
+                .font(.appSystem(size: 38, weight: .light))
+                .foregroundStyle(dropping ? Color.accentColor : Color.secondary)
+            Text("选择音乐文件夹")
+                .font(.app(.title3).weight(.semibold))
+            Text("音频（FLAC、MP3、M4A、WAV…）旁边放同名的 .lrc，歌词会一起导进来；\n音频里内嵌的歌词也认。先看计划，确认了才写库。")
+                .font(.app(.callout))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 10) {
+                Button("选文件夹…") { pick.present(.folders) }
+                    .buttonStyle(.borderedProminent)
+                Button("选几首歌…") { pick.present(.files) }
+            }
+            .disabled(model.scanning || model.importing)
+            Text("也可以直接拖进窗口")
+                .font(.app(.caption))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(32)
+        .frame(maxWidth: 520)
+        .background {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(dropping ? Color.accentColor : Color.primary.opacity(0.14),
+                              style: StrokeStyle(lineWidth: dropping ? 2 : 1, dash: [6]))
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            guard !model.scanning && !model.importing else { return }
+            pick.present(.folders)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(24)
     }
 
     /// 导入页是导音乐的；已经有库（比如从 Windows 拷来的 corpus.db）直接打开，不用再导一遍
@@ -123,9 +165,9 @@ struct ImportView: View {
     }
 }
 
-/// 分词词典那一行：没有就提供下载 / 复制，有就说在哪
+/// 分词词典那一行：没有就提供下载 / 复制，有就说在哪（供「设置 › 语料处理」使用）
 @MainActor
-private struct TokenizerCard: View {
+struct TokenizerCard: View {
     @Environment(AppModel.self) private var app
     let model: ImportModel
     let onPickDictionary: () -> Void
