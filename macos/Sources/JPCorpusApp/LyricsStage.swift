@@ -53,7 +53,7 @@ struct LyricsStage: View {
                 VStack(spacing: 0) {
                     topBar(narrow: false)
                         .frame(height: Self.topHeight)
-                    karaokeLyrics(width: geo.size.width)
+                    karaokeLyrics(stageSize: geo.size)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     PlayerBar().padding(.horizontal, 24).frame(height: Self.barHeight)
                 }
@@ -420,10 +420,12 @@ struct LyricsStage: View {
 
     /// 两行 KTV（上行靠左、下行靠右，唱完一行换下下行），入句前倒数，前奏显示歌名和词曲。
     /// 30 帧足够让扫亮看着连贯；每行的起止是换歌词时算好的（player.ktvLines），每帧只做一次查找
-    private func karaokeLyrics(width: CGFloat) -> some View {
+    private func karaokeLyrics(stageSize: CGSize) -> some View {
         // 窗口够宽时是样式里定的字号，窄了按比例缩（和 Windows 的 clamp(20px, 0.075×字号 vw, 字号) 一样）
         let target = app.karaokeStyle.fontSize
-        let size = min(target, max(20, width * target * 0.00075))
+        let size = min(target, max(20, stageSize.width * target * 0.00075))
+        let artworkHighlight = app.karaokeStyle.sungFill == KaraokeStyle.macOSDefault.sungFill
+            ? colors.lyricHighlight : nil
         return TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !app.player.isPlaying)) { _ in
             let player = app.player
             let sec = player.timingPosition
@@ -434,12 +436,13 @@ struct LyricsStage: View {
                     if let cover {
                         // 清楚的封面摆在中间偏上；前奏时退到后面，歌名才读得清
                         Image(nsImage: cover).resizable().aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: geo.size.width * 0.62, maxHeight: geo.size.height * 0.5)
+                            .frame(maxWidth: stageSize.width * 0.62,
+                                   maxHeight: min(stageSize.height * 0.46, geo.size.height * 0.62))
                             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             .shadow(color: .black.opacity(0.85), radius: 40, y: 24)
                             .opacity(layout.intro ? 0.18 : 1)
-                            .animation(.easeInOut(duration: 0.3), value: layout.intro)
-                            .position(x: geo.size.width / 2, y: geo.size.height * 0.36)
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: layout.intro)
+                            .position(x: geo.size.width / 2, y: max(0, stageSize.height * 0.36 - Self.topHeight))
                     }
                     if layout.intro, let track = player.track {
                         karaokeIntro(track)
@@ -452,32 +455,33 @@ struct LyricsStage: View {
                         .font(.app(.title3)).foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.85), radius: 3, y: 1)
                     }
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(spacing: 6) {
                         Spacer(minLength: 0)
                         ForEach(0..<2, id: \.self) { slot in
-                            karaokeRow(slot: slot, layout: layout, sec: sec, size: size)
+                            karaokeRow(slot: slot, layout: layout, sec: sec, size: size,
+                                       artworkHighlight: artworkHighlight)
                         }
                     }
                     .padding(.horizontal, geo.size.width * 0.06)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 28)
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
             }
         }
     }
 
-    private func karaokeRow(slot: Int, layout: KtvLayout, sec: Double, size: CGFloat) -> some View {
+    private func karaokeRow(slot: Int, layout: KtvLayout, sec: Double, size: CGFloat, artworkHighlight: Color?) -> some View {
         HStack(alignment: .lastTextBaseline, spacing: size * 0.3) {
             if slot == 1 || !app.karaokeStyle.staggered { Spacer(minLength: 0) }
             if let index = layout.slots[slot], app.player.lines.indices.contains(index) {
                 if layout.active == index && layout.countdown > 0 {
                     Text(String(repeating: "●", count: layout.countdown))
                         .font(.appSystem(size: size * 0.5))
-                        .foregroundStyle(Color(hex: app.karaokeStyle.sungFill))
+                        .foregroundStyle(artworkHighlight ?? Color(hex: app.karaokeStyle.sungFill))
                         .accessibilityLabel("倒数 \(layout.countdown)")
                 }
                 let line = app.player.lines[index]
-                KaraokeLyricText(line: line, units: app.player.timingUnits(for: line), sec: sec, size: size)
+                KaraokeLyricText(line: line, units: app.player.timingUnits(for: line), sec: sec, size: size, artworkHighlight: artworkHighlight)
                     .opacity(index == layout.active ? 1 : 0.82)
                     .id(line.utteranceId)
             }

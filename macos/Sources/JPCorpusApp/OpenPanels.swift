@@ -1,11 +1,29 @@
 import AppKit
 import JPCore
+import UniformTypeIdentifiers
 
 /// 系统的打开面板。选语料库、加音乐文件夹用它，不用 SwiftUI 的 fileImporter：
 /// - 同一个窗口里好几处都要选（文件菜单、欢迎页、导入页、侧栏、缺文件提示），fileImporter 挂多了会互相抢；
 /// - 能同时允许选文件夹和任意文件，不会因为系统不认识 .db 扩展名把 corpus.db 显示成灰的
 @MainActor
 enum OpenPanels {
+    private static let libraryPackageType = UTType(filenameExtension: "jpcorpus", conformingTo: .data) ?? .data
+
+    static func chooseLibraryPackage() async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [libraryPackageType]
+        panel.message = L10n.t("选择语料库包")
+        return await run(panel)
+    }
+
+    static func saveLibraryPackage() async -> URL? {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [libraryPackageType]
+        panel.nameFieldStringValue = "JPOP Corpus.jpcorpus"
+        return await run(panel)
+    }
+
     /// 语料库：文件夹，或者里面的数据库文件
     static func chooseLibrary() async -> URL? {
         let panel = NSOpenPanel()
@@ -50,7 +68,7 @@ enum OpenPanels {
         return await run(panel) == nil ? [] : panel.urls
     }
 
-    private static func run(_ panel: NSOpenPanel) async -> URL? {
+    private static func run(_ panel: NSSavePanel) async -> URL? {
         await withCheckedContinuation { continuation in
             let done: (NSApplication.ModalResponse) -> Void = { response in
                 continuation.resume(returning: response == .OK ? panel.url : nil)

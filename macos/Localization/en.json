@@ -1,4 +1,12 @@
 {
+ "语料库包": "Library package",
+ "用一个文件迁移语料、音频、歌词、封面和词典。": "Transfer corpus data, audio, lyrics, artwork, and dictionaries in one file.",
+ "选择语料库包": "Choose a library package",
+ "导出完整语料库…": "Export full library…",
+ "导入语料库包…": "Import library package…",
+ "正在处理语料库包…": "Processing library package…",
+ "已导出 {0} 个文件。": "Exported {0} files.",
+ "已导出 {0} 个文件，源库有 {1} 个媒体路径找不到对应文件。": "Exported {0} files. The source library has {1} missing media paths.",
  "安装分词词典": "Installing tokenizer dictionary",
  "选择 system.dic.xz、system.dic 或包含词典的文件夹": "Choose system.dic.xz, system.dic or a dictionary folder",
  "导入词典文件或文件夹…": "Import dictionary file or folder…",

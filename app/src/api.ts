@@ -1097,6 +1097,9 @@ export function command<K extends keyof Commands>(cmd: K, ...args: ArgsParam<K>)
 }
 
 export const api = {
+  exportLibraryPackage: (path: string) =>
+    call<{ files: number; missingAudio: number; missingImages: number }>("export_library_package", { path }),
+  importLibraryPackage: (path: string) => call<string>("import_library_package", { path }),
   systemAccent: () => call<Record<"accent" | "light1" | "light2" | "light3" | "dark1" | "dark2" | "dark3", string> | null>("system_accent"),
   health: () => call<HealthReport>("health"),
   /** 语料库目录的现状（设置页显示用） */

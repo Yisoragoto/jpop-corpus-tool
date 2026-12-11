@@ -23,6 +23,7 @@ import { setDictionariesCollapsed, useCollapsedDictionaries } from "../dict/coll
 import { DictionaryManager } from "../dict/DictionaryManager";
 import { BuildInfo, UpdateCard } from "../components/UpdateCard";
 import { MigrateCard } from "../components/MigrateCard";
+import { LibraryPackageCard } from "../components/LibraryPackageCard";
 import { SudachiCard } from "../components/SudachiCard";
 import { TokenizeCard } from "../components/TokenizeCard";
 import { PitchCacheCard } from "../components/PitchCacheCard";
@@ -461,6 +462,7 @@ export function SettingsPage({ health, onError, onChanged }: Props) {
             <Group title={tr("分词")}>
             <SudachiCard icon={Icons.ruby} onError={onError} onChanged={onChanged} />
             <TokenizeCard icon={Icons.lyrics} onError={onError} onChanged={onChanged} />
+            <LibraryPackageCard icon={Icons.db} onError={onError} />
             <MigrateCard icon={Icons.db} onError={onError} onChanged={onChanged} />
             </Group>
           )}

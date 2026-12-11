@@ -7,6 +7,7 @@ struct ArtworkColors {
     var backdrop = Color(white: 0.1)
     var highlight = Color(white: 0.8)
     var secondary = Color(white: 0.22)
+    var lyricHighlight: Color?
 
     init(image: NSImage? = nil) {
         guard let image, let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
@@ -41,6 +42,7 @@ struct ArtworkColors {
         let bright = chosen.map { min(1, $0 * 0.92 / high) * 0.75 + 0.25 }
         backdrop = Color(red: dark[0], green: dark[1], blue: dark[2])
         highlight = Color(red: bright[0], green: bright[1], blue: bright[2])
+        lyricHighlight = highlight
         secondary = Color(red: average[0], green: average[1], blue: average[2])
     }
 }

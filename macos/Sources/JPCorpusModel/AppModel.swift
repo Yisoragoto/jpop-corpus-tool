@@ -74,6 +74,7 @@ public struct SearchRequest: Equatable {
 public final class AppModel {
     public private(set) var client: (any CorpusCalling)?
     public private(set) var libraryURL: URL?
+    public private(set) var transferringLibraryPackage = false
     /// 库文件夹里的数据库文件名。一般是 corpus.db；直接选了别的名字的 .db（比如拷过来时改了名）就用那个
     public private(set) var databaseName = AppModel.defaultDatabaseName
     nonisolated public static let defaultDatabaseName = "corpus.db"
@@ -103,7 +104,7 @@ public final class AppModel {
         didSet { if let data = try? JSONEncoder().encode(lyricsDisplay) { defaults.set(data, forKey: "lyrics-display") } }
     }
     /// 卡拉 OK 字幕样式（和 Windows 同一套字段，存成同样的 JSON）
-    public var karaokeStyle = KaraokeStyle.standard {
+    public var karaokeStyle = KaraokeStyle.macOSDefault {
         didSet { if let data = try? JSONEncoder().encode(karaokeStyle) { defaults.set(data, forKey: "karaoke-style") } }
     }
     public var importedLyricFonts: [String] = [] {
@@ -224,7 +225,18 @@ public final class AppModel {
             display.normalize(); lyricsDisplay = display
         }
         importedLyricFonts = defaults.stringArray(forKey: "lyrics-imported-fonts") ?? []
-        if let data = defaults.data(forKey: "karaoke-style") { karaokeStyle = KaraokeStyle.decode(data) }
+        if let data = defaults.data(forKey: "karaoke-style") {
+            let saved = KaraokeStyle.decode(data)
+            if !defaults.bool(forKey: "karaoke-macos-palette-migrated"), saved.matchingPreset == .plain {
+                karaokeStyle = saved.applyingMacOSDefault
+                if let migrated = try? JSONEncoder().encode(karaokeStyle) {
+                    defaults.set(migrated, forKey: "karaoke-style")
+                }
+            } else {
+                karaokeStyle = saved
+            }
+        }
+        defaults.set(true, forKey: "karaoke-macos-palette-migrated")
         player.app = self
         sources = makeSources(client)
     }
@@ -232,6 +244,43 @@ public final class AppModel {
     public static var defaultLibraryFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("JPOP Corpus Tool", isDirectory: true)
+    }
+
+    public func exportLibraryPackage(to package: URL) async -> LibraryPackage.ExportReport? {
+        guard let libraryURL, !isDemo, !transferringLibraryPackage else { return nil }
+        transferringLibraryPackage = true
+        defer { transferringLibraryPackage = false }
+        do {
+            return try await LibraryPackage.export(
+                database: libraryURL.appendingPathComponent(databaseName), audioRoots: audioRoots, to: package
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    public func importLibraryPackage(_ package: URL) async {
+        guard !transferringLibraryPackage else { return }
+        if let blocked = await switchBlocked() {
+            errorMessage = blocked
+            return
+        }
+        guard !transferringLibraryPackage else { return }
+        do {
+            let folder = try await restoreLibraryPackage(package)
+            await openExisting(folder: folder)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func restoreLibraryPackage(_ package: URL) async throws -> URL {
+        transferringLibraryPackage = true
+        defer { transferringLibraryPackage = false }
+        let parent = Self.defaultLibraryFolder.deletingLastPathComponent()
+            .appendingPathComponent("JPOP Corpus Libraries", isDirectory: true)
+        return try await LibraryPackage.restore(package, in: parent)
     }
 
     public func restore() async {
@@ -320,8 +369,8 @@ public final class AppModel {
     /// 这些任务绑在旧库上，换库后界面就看不到它们的进度、也停不下来，完成后的刷新还会落到新库上，
     /// 所以有任务在跑时不让换库
     public func runningJobs() async -> [String] {
-        guard let client else { return [] }
-        var names: [String] = []
+        var names = transferringLibraryPackage ? ["语料库包"] : []
+        guard let client else { return names }
         if importer.scanning { names.append("扫描导入文件") }
         if importer.installingDictionary { names.append("安装分词词典") }
         // 不写成 `a || (try? await …)`：|| 的右边是不支持 async 的自动闭包

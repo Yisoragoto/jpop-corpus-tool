@@ -1177,6 +1177,36 @@ pub unsafe extern "C" fn jp_write_fixture(dir: *const c_char) -> *mut c_char {
     }
 }
 
+/// # Safety
+/// Arguments are NUL-terminated UTF-8. Use jp_string_free to release the response.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jp_export_library_package(
+    db_path: *const c_char,
+    audio_roots_json: *const c_char,
+    package: *const c_char,
+) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| -> Result<Value> {
+        let database = std::path::Path::new(unsafe { from_c(db_path) }?);
+        let roots: Vec<PathBuf> = serde_json::from_str(unsafe { from_c(audio_roots_json) }?)?;
+        let package = std::path::Path::new(unsafe { from_c(package) }?);
+        Ok(serde_json::to_value(jp_library::portable::export(database, &roots, package)?)?)
+    });
+    to_c(envelope(result))
+}
+
+/// # Safety
+/// Arguments are NUL-terminated UTF-8. Use jp_string_free to release the response.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn jp_import_library_package(package: *const c_char, parent: *const c_char) -> *mut c_char {
+    let result = std::panic::catch_unwind(|| -> Result<Value> {
+        let package = std::path::Path::new(unsafe { from_c(package) }?);
+        let parent = std::path::Path::new(unsafe { from_c(parent) }?);
+        let installed = jp_library::portable::import(package, parent)?;
+        Ok(json!(installed.to_string_lossy()))
+    });
+    to_c(envelope(result))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

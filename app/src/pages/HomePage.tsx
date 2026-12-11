@@ -34,6 +34,7 @@ import { useAppSettings } from "../settings";
 import type { LibraryActions } from "../useLibrary";
 import { tr } from "../i18n";
 import { CommandButton } from "../components/CommandButton";
+import { LibraryPackageCard } from "../components/LibraryPackageCard";
 
 interface Props {
   actions: LibraryActions;
@@ -110,6 +111,7 @@ export function HomePage({ actions, onNavigate, onError, onPickHit, playbackSong
           {onAddMusic ? (
             <div className="home-add">
               <CommandButton icon="add" label={tr("添加音乐")} primary onClick={onAddMusic} />
+              <LibraryPackageCard icon={<Icon name="import" />} importOnly onError={onError} />
             </div>
           ) : home.continueTrack === null ? (
             <p className="section-empty">{tr("还没有收听记录。去曲库挑一首，听满 5 秒就会出现在这里。")}</p>

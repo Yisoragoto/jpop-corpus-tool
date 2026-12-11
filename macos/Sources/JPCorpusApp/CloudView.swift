@@ -42,7 +42,6 @@ struct CloudView: View {
                 primaryFilters
                 cloudGlass
                 if colorByPos { legend }
-                nowSinging
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             if let picked = model.picked {
@@ -165,6 +164,13 @@ struct CloudView: View {
         }
         .padding(10)
         .background { CloudGlass() }
+        // An overlay never changes the canvas proposal when playback clears or replaces its lyrics.
+        .overlay(alignment: .bottom) {
+            CloudPlaybackCaption(word: model.picked, tint: tint)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+                .allowsHitTesting(false)
+        }
         .overlay { if model.cloudBusy { ProgressView() } }
         .overlay {
             if !model.cloudBusy, model.words.isEmpty {
@@ -191,18 +197,6 @@ struct CloudView: View {
         }.font(.app(.caption))
     }
 
-    /// 正在唱的那一句当字幕，选中的词标亮
-    @ViewBuilder private var nowSinging: some View {
-        if let line = app.player.lines.first(where: { $0.utteranceId == app.player.currentUtterance }) {
-            VStack(spacing: 4) {
-                Text("♪ \(app.player.track?.title ?? "") · \(app.player.track?.artist ?? "")").font(.app(.caption)).foregroundStyle(.white.opacity(0.6))
-                caption(line.text).font(.app(.title3).weight(.medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
-        }
-    }
-
     private func year(_ key: WritableKeyPath<StatsFilter,Int?>) -> Binding<String> {
         Binding(get: { model.cloudFilter[keyPath: key].map(String.init) ?? "" },set: {
             model.cloudFilter[keyPath: key] = Int($0)
@@ -210,17 +204,6 @@ struct CloudView: View {
         })
     }
     private func word(at p: CGPoint) -> CloudWord? { model.placed.first { p.x >= $0.x && p.x <= $0.x+$0.w && p.y >= $0.y && p.y <= $0.y+$0.h }?.word }
-    private func caption(_ text: String) -> Text {
-        guard let word = model.picked else { return Text(text) }
-        let variants = Array(Set(word.surfaces+word.variants)).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
-        guard !variants.isEmpty,let regex = try? NSRegularExpression(pattern: variants.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")) else { return Text(text) }
-        let source = text as NSString; var result = Text(""), cursor = 0
-        for match in regex.matches(in: text,range: NSRange(location: 0,length: source.length)) {
-            result = result+Text(source.substring(with: NSRange(location: cursor,length: match.range.location-cursor)))+Text(source.substring(with: match.range)).bold().foregroundColor(tint)
-            cursor = NSMaxRange(match.range)
-        }
-        return result+Text(source.substring(from: cursor))
-    }
     private func hide(_ word: CloudWord) { let list = Array(hidden.union(word.variants)); hiddenJSON = String(data: (try? JSONEncoder().encode(list)) ?? Data("[]".utf8),encoding: .utf8) ?? "[]"; model.picked = nil }
     private func layout(_ size: CGSize) async {
         canvasSize = size; let words = model.words, family = family
@@ -248,6 +231,54 @@ struct CloudView: View {
         let renderer = ImageRenderer(content: content); renderer.scale = 2
         guard let image = renderer.cgImage,let png = NSBitmapImageRep(cgImage: image).representation(using: .png,properties: [:]) else { app.errorMessage = "生成图片失败"; return }
         Task { do { try await client.exportPng(path: url.path, bytes: Array(png)) } catch { app.errorMessage = error.localizedDescription } }
+    }
+}
+
+/// Playback changes only the caption, never the word layout or its size.
+@MainActor
+private struct CloudPlaybackCaption: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let word: CloudWord?
+    let tint: Color
+
+    var body: some View {
+        let player = app.player
+        let line = player.currentIndex.flatMap { player.lines.indices.contains($0) ? player.lines[$0] : nil }
+        VStack(spacing: 4) {
+            if let line, let track = player.track {
+                Text("♪ \(track.title) · \(track.artist)")
+                    .font(.app(.caption))
+                    .foregroundStyle(.white.opacity(0.66))
+                    .lineLimit(1)
+                caption(line.text)
+                    .font(.app(.title3).weight(.medium))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .id(line.utteranceId)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background {
+            if line != nil {
+                RoundedRectangle(cornerRadius: 12).fill(.black.opacity(0.65))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: line?.utteranceId)
+    }
+
+    private func caption(_ text: String) -> Text {
+        guard let word else { return Text(text) }
+        let variants = Array(Set([word.lemma] + word.surfaces + word.variants)).filter { !$0.isEmpty }.sorted { $0.count > $1.count }
+        guard !variants.isEmpty,let regex = try? NSRegularExpression(pattern: variants.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")) else { return Text(text) }
+        let source = text as NSString; var result = Text(""), cursor = 0
+        for match in regex.matches(in: text,range: NSRange(location: 0,length: source.length)) {
+            result = result+Text(source.substring(with: NSRange(location: cursor,length: match.range.location-cursor)))+Text(source.substring(with: match.range)).bold().foregroundColor(tint)
+            cursor = NSMaxRange(match.range)
+        }
+        return result+Text(source.substring(from: cursor))
     }
 }
 

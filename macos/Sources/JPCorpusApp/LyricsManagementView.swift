@@ -30,6 +30,7 @@ struct LyricsToolsButton: View {
 struct LyricsManagementView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
     @State private var model: LyricsModel
     @State private var tab: Int
     @State private var importing = false
@@ -97,6 +98,8 @@ struct LyricsManagementView: View {
         }
         .padding(20)
         .frame(minWidth: 760, idealWidth: 900, minHeight: 580, idealHeight: 720)
+        // The lyrics stage forces a dark SwiftUI environment even if AppKit's sheet is light.
+        .presentationBackground(colorScheme == .dark ? Color(white: 0.12) : Color(white: 0.98))
         .interactiveDismissDisabled(model.dirty || model.busy)
         .onExitCommand(perform: requestClose)
         .alert("放弃未保存的改动？", isPresented: $confirmClose) {

@@ -59,6 +59,7 @@ struct SettingsView: View {
     /// 一个视图只挂一个 sheet（SourceGuards）：用哪个由这里决定
     private enum Sheet: String, Identifiable { case lyrics, maintenance; var id: String { rawValue } }
     @State private var sheet: Sheet?
+    @State private var packageExportReport: LibraryPackage.ExportReport?
 
     private var category: SettingsCategory { SettingsCategory(rawValue: selectedCategory) ?? .appearance }
 
@@ -242,7 +243,42 @@ struct SettingsView: View {
     private var librarySettings: some View {
         VStack(alignment: .leading, spacing: 24) {
             maintenanceSettings
+            packageSettings
             audioSettings
+        }
+    }
+
+    private var packageSettings: some View {
+        SettingGroup("语料库包") {
+            SettingRow(icon: "archivebox", title: "语料库包", description: "用一个文件迁移语料、音频、歌词、封面和词典。") {
+                Button("导出完整语料库…") {
+                    Task {
+                        if let target = await OpenPanels.saveLibraryPackage() {
+                            packageExportReport = await app.exportLibraryPackage(to: target)
+                        }
+                    }
+                }
+                .disabled(app.libraryURL == nil || app.isDemo || app.transferringLibraryPackage)
+                Button("导入语料库包…") {
+                    Task {
+                        if let package = await OpenPanels.chooseLibraryPackage() {
+                            packageExportReport = nil
+                            await app.importLibraryPackage(package)
+                        }
+                    }
+                }
+                .disabled(app.transferringLibraryPackage)
+            }
+            if app.transferringLibraryPackage {
+                ProgressView("正在处理语料库包…")
+            } else if let report = packageExportReport {
+                let missing = report.missingAudio + report.missingImages
+                if missing > 0 {
+                    Text("已导出 \(report.files) 个文件，源库有 \(missing) 个媒体路径找不到对应文件。")
+                } else {
+                    Text("已导出 \(report.files) 个文件。")
+                }
+            }
         }
     }
 

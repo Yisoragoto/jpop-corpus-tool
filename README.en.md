@@ -78,6 +78,8 @@ xattr -dr com.apple.quarantine "/Applications/JPOP Corpus.app"
 Both clients share one Rust core and one library format: a library folder copied from Windows opens on a Mac as
 is, and the other way round.
 
+To move a library, choose **Export full library** in **Settings → Corpus processing** on Windows or **Settings → Library maintenance** on macOS. The .jpcorpus file contains the corpus database, lyrics, referenced audio (including files outside the library folder), images, fonts, and dictionaries. Choose **Import library package** at startup to verify and restore it to a new local directory. macOS opens the restored library immediately. Windows opens it on the next launch.
+
 The interface comes in **English and Simplified Chinese**: pick one on first launch and switch any time in Settings.
 
 **Updates**: when a new release is out, a dialog shows what changed and lets you choose **Update now**, **Later**

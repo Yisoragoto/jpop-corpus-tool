@@ -1,6 +1,6 @@
 # Local validation
 
-- On this Windows machine, direct compiler launches previously produced repeated
+- On Windows, direct compiler launches previously produced repeated
   `rustc.exe` startup error dialogs (`0xc0000142`). Run local Cargo validation
   through `scripts/Invoke-Rust.ps1`, which suppresses OS error dialogs, checks
   startup with a timeout, and selects a usable temporary directory.
@@ -17,6 +17,76 @@
 
 
 # Release and macOS lessons
+
+- This development checkout runs in an Intel (`x86_64`) macOS guest on a
+  Windows host. Check `uname -sm` before choosing a platform validation command.
+  Use the guest for native SwiftUI behavior and the Windows host for Windows
+  validation. Keep per-machine database copies and use the development library
+  or fixtures for interaction tests.
+- This guest uses Command Line Tools. `../dev-macos test` reported that full
+  Xcode is required. The development build uses `-Xswiftc -gnone` because
+  `dsymutil` previously stalled in the guest. In a sandboxed checkout, a
+  denied write to Clang's default cache can also surface as a Swift SDK
+  mismatch when compiling the package manifest. After confirming the cache
+  error, build from `macos/` with
+  `CLANG_MODULE_CACHE_PATH="$PWD/.build/clang-cache" swift build --disable-sandbox --manifest-cache local --jobs 6 -Xswiftc -gnone --product JPCorpus`.
+  This built and linked the Intel executable. XCTest remains unverified.
+- A successful `swift build` updates `macos/.build/debug/JPCorpus`, while
+  reopening the existing Dev bundle can still run an older executable. Build
+  the Dev bundle or stage a signed copy before asking for an interaction
+  retest. Check `codesign --verify --deep --strict` and compare temporary
+  signature-stripped copies of the bundled and freshly built executables
+  with `cmp`. Preserve the Dev bundle identifier and development library.
+- Check sheets opened from the full-screen lyrics stage as well as the
+  ordinary library route. The stage forces a dark SwiftUI color scheme, and
+  the screenshot showed white labels on a light AppKit sheet. Give the sheet
+  a presentation background that matches its SwiftUI color scheme. Both
+  routes still need a visual check with the new bundle.
+- For a native UI freeze, sample the affected process before quitting it and
+  record its build ID, page, playback state and last action. The existing
+  Intel sample for the timing editor includes AppKit layout, waveform drawing
+  and CoreText shaping on the main thread. Keep waveform peaks and unit labels
+  outside the playback timeline so only the playhead depends on the animation
+  tick. Hold the displayed time range during boundary drags so an edit to the
+  first or last unit cannot change the pointer-to-time mapping mid-gesture.
+  Check paused and playing states, song and line changes, edge drags with undo,
+  window resizing, empty and short audio, and seeks beyond the visible time
+  range using the development library. Those UI checks and the exact freeze
+  trigger remain unverified. The running development app timed out during
+  accessibility inspection.
+- For a report that Dev will not quit, compare the executable inside the
+  running bundle with the verified staged build, then sample that process
+  before ending it. The reopened old Dev's three-second sample
+  (`macos/.build/dev-freeze-12677.txt`, Intel guest) showed the main thread
+  waiting for AppKit events throughout. It did not capture the earlier
+  waveform rendering hotspot or establish why Quit failed. Regress both
+  Command-Q and the app menu's Quit with the timing sheet open, and capture
+  the stack during the actual quit attempt if either fails. The current quit
+  delegate already bounds the wait for playback history. Verify that path
+  before attributing a quit failure to the database.
+- On the installed Dev update, opening the timing sheet from the playing
+  full-screen lyrics stage again timed out in accessibility inspection
+  (`macos/.build/dev-updated-freeze-13111.txt`). The sample captured AppKit
+  constraint updates and repeated whole-song `LyricsTimingEditor.statuses`
+  evaluation in row layout. Compute the statuses once per editor body from
+  the same timing snapshot as the rows. Build validation does not establish
+  that the sheet opens responsively or that the quit attempt now completes.
+  The sampled build eventually displayed the sheet. Neither the shortcut
+  nor the app-menu Quit exited while it was open in that run. Closing the
+  clean sheet and then pressing Command-Q terminated Dev normally and
+  allowed an in-place update. Retest quitting with the sheet still open
+  separately from the close-then-quit path.
+- When checking a karaoke-only visual change, confirm the karaoke mode is
+  selected before interpreting a full-screen lyrics sample. In the Intel Dev
+  check for the toolbar material, opening full-screen lyrics timed out in
+  accessibility inspection and the sample
+  (`macos/.build/dev-karaoke-stage-13421.txt`) included the scrolling
+  `LyricsStage.stageLine` route. The karaoke material was not visually
+  verified in that run.
+  The later subtitle panel and warm highlight were verified on the installed
+  Intel Dev by opening the song detail, starting playback, and using the
+  song's direct Open Karaoke button. This route avoids loading the scrolling
+  stage as an intermediate step when validating karaoke appearance.
 
 - When investigating a user's latest build, inspect the actual debug release's
   latest-macos.json buildId and corresponding commit. Stable, main, a feature
@@ -51,6 +121,15 @@
 
 
 # Dictionary and async state lessons
+
+- Keep playback captions outside the word-cloud canvas's size calculation.
+  `PlayerModel` clears lyric lines while switching songs. An inline caption
+  then disappears and reappears, changing the geometry used as the word
+  placement task key (static finding). Use a non-interactive caption overlay
+  and animate the caption and active row locally. On the updated Intel Dev,
+  full-screen word cloud → 夏 verified the centered playback controls and
+  row timestamps. Accessibility inspection timed out during the consecutive
+  playback check, so absence of flashing during song switches is unverified.
 
 - The published Sudachi asset is system.dic.xz, while old Python installs keep
   resources in sudachipy/resources and the dictionary in sudachidict_core/resources.

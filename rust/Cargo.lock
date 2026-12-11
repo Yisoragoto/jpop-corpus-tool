@@ -2075,6 +2075,7 @@ name = "jp-library"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dunce",
  "jp-audio",
  "jp-corpus",
  "jp-import",
@@ -2083,6 +2084,7 @@ dependencies = [
  "jp-setup",
  "rusqlite",
  "serde",
+ "sha2",
 ]
 
 [[package]]

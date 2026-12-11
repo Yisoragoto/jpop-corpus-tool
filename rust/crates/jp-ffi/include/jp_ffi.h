@@ -35,6 +35,12 @@ void jp_string_free(char *s);
  * its corpus.db, or NULL. For tests and first-run demos. */
 char *jp_write_fixture(const char *dir);
 
+/* Transfer a whole library. Returns a JSON envelope freed with jp_string_free.
+ * Export arguments are UTF-8, with audio_roots_json holding an array of paths.
+ * Import runs before any session is open and returns the new library directory. */
+char *jp_export_library_package(const char *db_path, const char *audio_roots_json, const char *package);
+char *jp_import_library_package(const char *package, const char *parent);
+
 #ifdef __cplusplus
 }
 #endif

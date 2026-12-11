@@ -47,6 +47,34 @@ impl From<rusqlite::Error> for CommandError {
 
 type CmdResult<T> = Result<T, CommandError>;
 
+#[tauri::command]
+pub async fn export_library_package(
+    state: State<'_, AppState>,
+    path: String,
+) -> CmdResult<jp_library::portable::ExportReport> {
+    let database = state.db_path.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        jp_library::portable::export(&database, &[], std::path::Path::new(&path))
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(report)
+}
+
+#[tauri::command]
+pub async fn import_library_package(path: String) -> CmdResult<String> {
+    let installed = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<_> {
+        let parent = crate::library_root::default_data_dir().with_file_name("JPOP Corpus Libraries");
+        std::fs::create_dir_all(&parent)?;
+        let folder = jp_library::portable::import(std::path::Path::new(&path), &parent)?;
+        crate::library_root::remember(Some(&folder))?;
+        Ok(folder.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(installed)
+}
+
 // ────────────────────────────── 曲库 ──────────────────────────────
 
 #[tauri::command(async)]

@@ -1,5 +1,13 @@
 // 英文：页面（词典、首页、导入、检索、曲库、刮削、设置）和零散工具（键是中文原文，见 i18n.ts）
 export const en5: Record<string, string> = {
+  "语料库包": "Library package",
+  "用一个文件迁移语料、音频、歌词、封面和词典。": "Transfer corpus data, audio, lyrics, artwork, and dictionaries in one file.",
+  "导出完整语料库…": "Export full library…",
+  "导入语料库包…": "Import library package…",
+  "正在处理语料库包…": "Processing library package…",
+  "已导出 {files} 个文件。": "Exported {files} files.",
+  "已导出 {files} 个文件，源库有 {missing} 个媒体路径找不到对应文件。": "Exported {files} files. The source library has {missing} missing media paths.",
+  "语料库已导入到 {path}，重启后打开。": "Library imported to {path}. Restart the app to open it.",
   "选择 Sudachi 词典文件（.xz 或 .dic）": "Choose a Sudachi dictionary file (.xz or .dic)",
   "正在安装词典…（解压或复制约 207 MB）": "Installing dictionary… (extracting or copying about 207 MB)",
   "导入词典文件…": "Import dictionary file…",

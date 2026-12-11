@@ -365,16 +365,18 @@ public final class PlayerModel {
 
     /// 从某一行接着往下放（不停）。KWIC 里双击 / 回车就是这个
     /// `queue` 是检索结果里的那组歌：这首放完接着放结果里的下一首
-    public func playFrom(songId: String, utteranceId: Int64, timeSec: Double?, leadIn: Double = 0.4, queue: [Track]? = nil) async {
+    @discardableResult
+    public func playFrom(songId: String, utteranceId: Int64, timeSec: Double?, leadIn: Double = 0.4, queue: [Track]? = nil) async -> Bool {
         intentSequence &+= 1
         let intent = intentSequence
         let client = app?.client
         let found = try? await app?.track(songId)
-        guard intent == intentSequence, app?.client === client, let track = found else { return }
+        guard intent == intentSequence, app?.client === client, let track = found else { return false }
         let start = timeSec.map { max(0, $0 - leadIn) }
         let ready = await load(track, at: start, autoplay: timeSec != nil, focus: utteranceId, source: "search", queue: queue)
-        guard ready, intent == intentSequence else { return }
+        guard ready, intent == intentSequence else { return false }
         stopAt = nil
+        return true
     }
 
     // MARK: - 队列

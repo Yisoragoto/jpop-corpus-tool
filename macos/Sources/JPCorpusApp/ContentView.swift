@@ -149,8 +149,20 @@ struct WelcomeView: View {
                 Button("打开已有语料库…") { app.showLibraryPicker = true }
                     .help("选语料库文件夹，或直接选里面的 corpus.db")
                     .controlSize(.large)
+                Button("导入语料库包…") {
+                    Task {
+                        if let package = await OpenPanels.chooseLibraryPackage() {
+                            await app.importLibraryPackage(package)
+                        }
+                    }
+                }
+                .controlSize(.large)
                 Button("先看看示例") { Task { await app.openDemo() } }
                     .controlSize(.large)
+            }
+            .disabled(app.transferringLibraryPackage)
+            if app.transferringLibraryPackage {
+                ProgressView("正在处理语料库包…")
             }
             Text("默认位置：\(AppModel.defaultLibraryFolder.path)")
                 .font(.app(.caption))

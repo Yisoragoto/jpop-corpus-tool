@@ -14,6 +14,7 @@ struct CloudSongPanel: View {
     private var scope: Subcorpus {
         SubcorpusScope.mergeSubcorpus(Subcorpus(performerIds: model.cloudFilter.performerIds,yearFrom: model.cloudFilter.yearFrom,yearTo: model.cloudFilter.yearTo),app.scopes.active)
     }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         VStack(alignment: .leading,spacing: 10) {
             HStack {
@@ -40,18 +41,37 @@ struct CloudSongPanel: View {
     }
     private func songRow(_ s: SongHits) -> some View {
         let start = WordTimingLogic.wordStart(s.first,timings)
+        let isCurrent = app.player.track?.id == s.songId
+        let isPlaying = isCurrent && app.player.isPlaying
         return VStack(alignment: .leading,spacing: 6) {
-            HStack(alignment: .top) {
+            HStack(alignment: .center, spacing: 9) {
                 Button { play(s,fullscreen: true) } label: { CoverImage(path: app.tracks.first { $0.id == s.songId }?.coverPath ?? "",size: 40,cornerRadius: 6) }.buttonStyle(.plain).help("播放并进入全屏歌词")
                 Button { play(s) } label: {
                     VStack(alignment: .leading,spacing: 3) {
-                        Text(s.title).fontWeight(.medium); Text("\(s.artist) · \(s.count) 次 · \(WordTimingLogic.startLabel(start))").font(.app(.caption)).foregroundStyle(.secondary)
-                            .help(start?.kind == "line" ? "这一行没有这个词的时间，从行首开始放。可以校准词首" : "")
+                        Text(s.title).fontWeight(.medium).lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text("\(s.artist) · \(s.count) 次").lineLimit(1)
+                            if let start { Text(LyricEdit.formatStamp(start.sec)).monospacedDigit() }
+                            if start?.kind == "manual" { Text("已校准").foregroundStyle(Color.accentColor) }
+                        }
+                        .font(.app(.caption)).foregroundStyle(.secondary)
                         (Text(s.atStart ? "句首 · " : "")+Text(s.first.left)+Text(s.first.keyword).bold().foregroundColor(.accentColor)+Text(s.first.right)).font(.app(.caption)).lineLimit(3)
                     }.frame(maxWidth: .infinity,alignment: .leading)
                 }.buttonStyle(.plain)
-                Button { play(s) } label: { CloudPlayingIcon(songId: s.songId,startSec: start?.sec,endSec: s.first.endSec) }.buttonStyle(.borderless)
-            }.contextMenu {
+                    .help("从词首播放；没有逐字时间时从行首播放")
+                Button { play(s) } label: {
+                    CloudPlayingIcon(playing: isPlaying)
+                        .frame(width: 34, height: 34)
+                        .background(.white.opacity(isCurrent ? 0.22 : 0.10), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("播放 \(s.title)")
+            }
+            .padding(7)
+            .background(.white.opacity(isCurrent ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 10))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isCurrent)
+            .contextMenu {
                 Button("从行首校准词首") { beginCalibration(s) }
                 Button("歌曲详情") { app.show(.song(s.songId)) }
             }
@@ -71,7 +91,11 @@ struct CloudSongPanel: View {
         }
     }
     private func play(_ s: SongHits,fullscreen: Bool = false) {
-        Task { await app.player.playFrom(songId: s.songId,utteranceId: s.first.utteranceId,timeSec: WordTimingLogic.wordStart(s.first,timings)?.sec,leadIn: 0); if fullscreen { app.showStage = true } }
+        Task {
+            let ready = await app.player.playFrom(songId: s.songId, utteranceId: s.first.utteranceId,
+                                                  timeSec: WordTimingLogic.wordStart(s.first, timings)?.sec, leadIn: 0)
+            if ready && fullscreen { app.showStage = true }
+        }
     }
     private func loadTimings() async {
         let fresh = (try? await app.core?.wordTimings(model.cloudSongs.map { $0.first.utteranceId })) ?? []
@@ -108,16 +132,19 @@ struct CloudSongPanel: View {
     }
 }
 
-/// 「正在放这一句」的小喇叭。单独一个视图：只有它跟着播放位置重算，整张列表不跟着动
-@MainActor
+/// Only the active row animates, independent of the cloud canvas and the audio clock.
 private struct CloudPlayingIcon: View {
-    @Environment(AppModel.self) private var app
-    let songId: String
-    let startSec: Double?
-    let endSec: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let playing: Bool
+
     var body: some View {
-        let player = app.player
-        let isNow = InterfaceLogic.isPlayingSpan(currentSong: player.track?.id,playing: player.isPlaying,position: player.coarsePosition,songId: songId,startSec: startSec,endSec: endSec)
-        Image(systemName: isNow ? "speaker.wave.2.fill" : "play.fill")
+        if playing && !reduceMotion {
+            Image(systemName: "waveform")
+                .font(.appSystem(size: 16, weight: .semibold))
+                .symbolEffect(.variableColor.iterative)
+        } else {
+            Image(systemName: playing ? "waveform" : "play.fill")
+                .font(.appSystem(size: 15, weight: .semibold))
+        }
     }
 }

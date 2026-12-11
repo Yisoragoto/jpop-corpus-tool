@@ -7,7 +7,9 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+dunce = "1"
 serde.workspace = true
+sha2 = "0.10"
 jp-corpus = { path = "../jp-corpus" }
 jp-import = { path = "../jp-import" }
 jp-lyrics = { path = "../jp-lyrics" }

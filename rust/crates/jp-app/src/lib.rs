@@ -54,6 +54,8 @@ pub fn register<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             commands::update_skip,
             commands::library_root,
             commands::set_library_root,
+            commands::export_library_package,
+            commands::import_library_package,
             // 曲库
             commands::list_tracks,
             commands::get_track,
